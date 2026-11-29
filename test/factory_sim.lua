@@ -2578,6 +2578,57 @@ do
   for _, j in ipairs(F.queue) do if j.auto == "mine" then anyAuto = true end end
   check(not anyAuto, "AUTO MINE off: nothing queued")
   F.mineAuto, F.scouted, F.minedLanes = nil, nil, nil
+  -- AUTO SHARE: the autos take a share of the free miners (idle, or on an
+  -- auto job), split between the ones on. 10 free at 50%: AUTO MINE alone
+  -- sends 5; with AUTO SCOUT too, ceil(2.5) = 3 each. A miner takes the job
+  -- waiting (as the dispatcher does) until the queue stays empty.
+  do
+    local keepTurtles, keepQueue, keepShare = F.turtles, F.queue, F.autoShare
+    F.turtles, F.queue, F.scouted, F.minedLanes = {}, {}, nil, nil
+    for i = 1, 10 do F.turtles[900 + i] = { id = 900 + i, role = "miner", state = "idle" } end
+    -- (one more on a job of its own: not free, not counted)
+    F.turtles[950] = { id = 950, role = "miner", state = "mining", job = { id = 1, only = "iron" } }
+    local function run()
+      for _ = 1, 30 do
+        factory.tick(F)
+        local j = table.remove(F.queue, 1)
+        if not j then break end
+        for _, t in pairs(F.turtles) do
+          if t.state == "idle" then t.state, t.job = "mining", j; break end
+        end
+      end
+      local n = { scout = 0, mine = 0 }
+      for _, t in pairs(F.turtles) do if t.job and t.job.auto then n[t.job.auto] = n[t.job.auto] + 1 end end
+      return n
+    end
+    F.mineAuto, F.scoutAuto, F.autoShare = { on = true }, nil, 50
+    local n = run()
+    check(n.mine == 5 and n.scout == 0, ("AUTO MINE at 50%% of 10 free: 5 sent: %d"):format(n.mine))
+    F.scoutAuto = { on = true }
+    n = run()
+    check(n.mine == 5 and n.scout == 3, ("+ AUTO SCOUT: 3 each (2.5 up); mine keeps its 5 until they're back: %d mine, %d scout"):format(n.mine, n.scout))
+    -- the miners come home: mine is over its share now, so it sends none
+    for _, t in pairs(F.turtles) do if t.job and t.job.auto == "mine" then t.state, t.job = "idle", nil end end
+    n = run()
+    check(n.mine == 3 and n.scout == 3, ("back home, again: 3 and 3: %d mine, %d scout"):format(n.mine, n.scout))
+    F.autoShare = 0
+    for _, t in pairs(F.turtles) do if t.job and t.job.auto then t.state, t.job = "idle", nil end end
+    n = run()
+    check(n.mine == 0 and n.scout == 0, "0%: the autos send nobody")
+    -- the share buttons on the ORES tab
+    F.autoShare = 50
+    UI.buttons = {}
+    screen = {}
+    pcall(UIlib.draw, UI, mon)
+    local plus
+    for _, b in ipairs(UI.buttons) do if b.label == "+10" then plus = b end end
+    if plus then plus.action() end
+    local shown = ""
+    for i = 1, 30 do shown = shown .. (screen[i] or "") .. "\n" end
+    check(plus and F.autoShare == 60 and shown:find("Auto share%s+50%%") ~= nil, "AUTO SHARE shown, +10 makes it 60%")
+    F.turtles, F.queue, F.autoShare = keepTurtles, keepQueue, keepShare
+    F.mineAuto, F.scoutAuto, F.scouted, F.minedLanes = nil, nil, nil, nil
+  end
   -- SCOUT: a scan-only job at the chosen level, 16 apart
   local scoutBtn, down
   for _, b in ipairs(UI.buttons) do

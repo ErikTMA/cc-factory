@@ -70,8 +70,7 @@ local function drawTurtles(UI, out, w, row)
   table.sort(keys)
   for _, k in ipairs(keys) do
     local r = s[k]
-    -- ("all": its turtles only; what they dig is counted under each ore)
-    put(out, 1, row, ("%-10s %s%d turtle%s%s"):format(k, r.nocount and "" or (("%6d mined  "):format(r.mined)), r.turtles,
+    put(out, 1, row, ("%-10s %6d mined  %d turtle%s%s"):format(k, r.mined, r.turtles,
       r.turtles == 1 and "" or "s", r.queued > 0 and (", " .. r.queued .. " queued") or ""), colors.lightGray)
     row = row + 1
   end
@@ -218,6 +217,14 @@ local function drawOres(UI, out, w, row, h)
   local am = F.mineAuto and F.mineAuto.on
   button(UI, out, 33, row, 15, "AUTO MINE " .. (am and "ON" or "OFF"), am == true,
     function() factory.toggleAutoMine(F) end)
+  row = row + 1
+  -- how many of the free miners the autos take, split between them
+  local cap, free = factory.autoCap(F)
+  put(out, 1, row, ("Auto share %3d%%"):format(F.autoShare or 100))
+  button(UI, out, 17, row, 5, "-10", false, function() factory.autoShareStep(F, -factory.AUTO_SHARE_STEP) end)
+  button(UI, out, 23, row, 5, "+10", false, function() factory.autoShareStep(F, factory.AUTO_SHARE_STEP) end)
+  put(out, 30, row, ((st.on or am) and ("%d each of %d free miners"):format(cap, free) or "of the free miners"):sub(1, math.max(0, w - 29)),
+    colors.lightGray)
   row = row + 1
   -- what is scouted: a row per level, a column per area (# done, + partly,
   -- ~ under way, . not yet); areas side by side, then further out

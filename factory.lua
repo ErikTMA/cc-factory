@@ -25,7 +25,7 @@ M.QTY = { 8, 16, 32, 64, 128, 256, 0 } -- job sizes on the monitor; 0 = no limit
 local PERSIST = { "turtles", "queue", "nextJobId", "nextSector", "totals", "counted", "toolWants",
                   "orders", "nextOrderId", "homes", "nextHomeId", "buildSpot", "gpsWanted", "anchor", "ruleJobs", "lastFail", "failStreak",
                   "hammer", "tinyFuel", "craft", "nextCraftId", "crafted",
-                  "saplings", "boneMeal", "dismantle", "scoutAuto", "scouted", "mineAuto", "minedLanes", "inspected", "floorY" }
+                  "saplings", "boneMeal", "dismantle", "scoutAuto", "scouted", "mineAuto", "minedLanes", "inspected", "floorY", "autoShare" }
 
 local CRAFT_PAUSE = 60      -- seconds without craft jobs after one failed
 
@@ -421,7 +421,8 @@ function M.scoutCell(F, area, y)
   return "."
 end
 -- A job for the lanes of (area, y) still to do (the first run of them), or nil.
-local function scoutGap(F, area, y, mine)
+-- auto: "scout" / "mine" for the AUTO buttons' jobs (counted against their share).
+local function scoutGap(F, area, y, mine, auto)
   local st, sector, along = laneStates(F, area, y, mine)
   local first, n
   for i, x in ipairs(st) do
@@ -433,7 +434,7 @@ local function scoutGap(F, area, y, mine)
   -- (AUTO MINE: the same lanes, every ore it sees mined, home when full)
   return M.queueJob(F, { scout = not mine or nil, y = y, lanes = n, length = M.SCOUT_LENGTH,
                          sector = sector + first - 1, along = along, area = area,
-                         auto = mine and "mine" or nil })
+                         auto = auto or (mine and "mine") or nil })
 end
 local function scoutState(F)
   F.scoutAuto = F.scoutAuto or { on = false }
@@ -474,20 +475,59 @@ function M.toggleAutoScout(F)
   st.on = not st.on
   F.note = "Auto scouting: " .. (st.on and "ON" or "OFF")
 end
--- (from the tick) AUTO SCOUT: one scout job waiting at a time, for the
--- first lanes not scouted yet (area by area, level by level); mining jobs
--- queued meanwhile go after it
+-- AUTO SCOUT and AUTO MINE take a share of the free miners (F.autoShare,
+-- percent; the AUTO SHARE buttons), split between the ones that are on: 10
+-- free at 50% is 5 for one, ceil(2.5) = 3 each for both. Free: a miner that
+-- is idle or on an auto job, so the count holds still while they go out (of
+-- the idle ones alone, every one sent would make the share smaller).
+M.AUTO_SHARE_STEP = 10
+local function autoOn(F)
+  return (F.scoutAuto and F.scoutAuto.on and 1 or 0) + (F.mineAuto and F.mineAuto.on and 1 or 0)
+end
+-- the miners an auto kind may have (queued or out), and the free miners
+function M.autoCap(F)
+  local free = 0
+  for _, t in pairs(F.turtles) do
+    if (t.role or "miner") == "miner" then
+      local out = t.state ~= "idle" and t.state ~= "done"
+      if not out or (t.job and t.job.auto) then free = free + 1 end
+    end
+  end
+  local on = autoOn(F)
+  if on == 0 then return 0, free end
+  return math.ceil(free * (F.autoShare or 100) / 100 / on), free
+end
+-- an auto kind's jobs: queued (and of those, how many) + out with a miner
+local function autoJobs(F, kind)
+  local queued, out = 0, 0
+  for _, j in ipairs(F.queue) do if j.auto == kind then queued = queued + 1 end end
+  for _, t in pairs(F.turtles) do
+    if t.job and t.job.auto == kind and t.state ~= "idle" and t.state ~= "done" then out = out + 1 end
+  end
+  return queued, out
+end
+function M.autoShareStep(F, d)
+  F.autoShare = math.max(0, math.min(100, (F.autoShare or 100) + d))
+  local cap, free = M.autoCap(F)
+  F.note = ("Auto scout / mine: %d%% of the free miners (%d each of %d)"):format(F.autoShare, cap, free)
+end
+-- (from the tick) one job waiting at a time for the first lanes not covered
+-- yet (area by area, level by level), while the kind is under its share;
+-- mining jobs queued meanwhile go after it
 local function autoArea(F, mine)
+  local kind = mine and "mine" or "scout"
+  local queued, out = autoJobs(F, kind)
+  if queued > 0 or queued + out >= (M.autoCap(F)) then return end
   for area = 0, M.SCOUT_MAX_AREAS - 1 do
     for _, y in ipairs(M.scoutLevels(F)) do
-      if scoutGap(F, area, y, mine) then return end
+      if scoutGap(F, area, y, mine, kind) then return end
     end
   end
 end
 local function autoScout(F)
   local st = F.scoutAuto
   if not (st and st.on) then return end
-  for _, j in ipairs(F.queue) do if j.scout then return end end
+  for _, j in ipairs(F.queue) do if j.scout and not j.auto then return end end -- (a SCOUT pressed: first)
   autoArea(F, false)
 end
 
@@ -502,7 +542,6 @@ function M.toggleAutoMine(F)
 end
 local function autoMine(F)
   if not (F.mineAuto and F.mineAuto.on) then return end
-  for _, j in ipairs(F.queue) do if j.auto == "mine" then return end end
   autoArea(F, true)
 end
 
@@ -582,25 +621,28 @@ function M.stop(F)
   end
 end
 
--- [kind] = { turtles = busy on it, mined = finished + in progress, queued = n }.
--- Mined is by what was dug (a turtle's minedBy), whatever the job asked for:
--- an all-ores job's iron is iron. ("all": its turtles and queue, no count of
--- its own; F.totals.all is from before minedBy, a lump that can't be split.)
-local NO_COUNT = { all = true, ["-"] = true }
+-- [kind] = { turtles = busy on it, mined = finished + in progress, queued = n }:
+-- one row per resource. Mined is by what was dug (a turtle's minedBy),
+-- whatever the job asked for: an all-ores job's iron is iron. An all-ores
+-- (or scout, inspect) job is no resource: no row; TURTLES shows its turtles.
+-- (F.totals.all is from before minedBy: a lump that can't be split.)
+local NOT_A_KIND = { all = true, ["-"] = true }
 function M.summary(F)
   local s = {}
   local function row(k)
-    s[k] = s[k] or { turtles = 0, mined = (not NO_COUNT[k] and F.totals[k]) or 0, queued = 0, nocount = NO_COUNT[k] }
+    if NOT_A_KIND[k] then return { turtles = 0, mined = 0, queued = 0 } end -- (counted nowhere)
+    s[k] = s[k] or { turtles = 0, mined = F.totals[k] or 0, queued = 0 }
     return s[k]
   end
-  for k in pairs(F.totals) do if not NO_COUNT[k] then row(k) end end
+  for k in pairs(F.totals) do row(k) end
   for _, t in pairs(F.turtles) do
     if t.role == "miner" and t.job and t.state ~= "idle" and t.state ~= "done" then
-      row(oreKey(t.job)).turtles = row(oreKey(t.job)).turtles + 1
+      local r = row(oreKey(t.job))
+      r.turtles = r.turtles + 1
       if t.minedBy then
         for k, n in pairs(t.minedBy) do row(k).mined = row(k).mined + n end
-      elseif not NO_COUNT[oreKey(t.job)] then
-        row(oreKey(t.job)).mined = row(oreKey(t.job)).mined + (t.mined or 0)
+      else
+        r.mined = r.mined + (t.mined or 0)
       end
     end
   end

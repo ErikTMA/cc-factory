@@ -1373,14 +1373,24 @@ do
 end
 
 print("scenario: an ALL ORES job: the base counts what was dug under each ore (iron, coal, ...),")
-print("          not one lump under 'all'; FETCHING shows 'all' only for its turtles")
+print("          not one lump under 'all'; FETCHING has no 'all' row (TURTLES shows the job)")
 do
   local W = newWorld(8, 1, { span = 60, ymin = -30, ymax = 6 })
+  local allRow, busyTicks = false, 0
   local B, fleet, _, screen = runFleet(W, { { x = 0, z = 0, h = 1 } }, function(Base, B)
     B.cfg.job = { lanes = 1, length = 32 }
     Base.selectOre(B, "iron"); Base.toggleOnly(B); B.sel.y = -10; B.sel.qty = 7 -- all ores, no limit
     Base.start(B)
-  end)
+  end, { onTick = function(Base, B)
+    -- (while the job is queued or out: that is when an 'all' row would show)
+    local busy = #B.queue > 0
+    for _, t in pairs(B.turtles) do if t.state ~= "idle" and t.state ~= "done" then busy = true end end
+    if busy then
+      busyTicks = busyTicks + 1
+      if Base.summary(B).all then allRow = true end
+    end
+  end })
+  check(busyTicks > 0 and not allRow, "no 'all' row while the job is queued and out (" .. busyTicks .. " ticks)")
   local f = fleet[1]
   check(not f.err, "ran without error: " .. tostring(f.err))
   local st = load("return " .. f.files["oreminer.state"])()
@@ -1393,7 +1403,7 @@ do
   local lines = {}
   for _, l in pairs(screen) do if type(l) == "string" then lines[#lines + 1] = l end end
   local text = table.concat(lines, "\n")
-  check(text:find("iron%s+%d+ mined") and not text:find("all%s+%d+ mined"), "no 'all  N mined' row, iron has its own")
+  check(text:find("iron%s+%d+ mined") and not text:find("\nall ") and not text:find("^all "), "no 'all' row, iron has its own")
 end
 
 print(failures == 0 and "ALL PASSED" or (failures .. " FAILURE(S)"))
