@@ -28,6 +28,7 @@ local C = require("oreconf")
 local tmove = require("tmove")
 local link = require("link")
 local nav = require("nav")
+local route = require("route")
 
 local CFG = {
   radius = 8,          -- scan radius; 8 is free on this server, 9-16 costs fuel
@@ -41,6 +42,7 @@ local CFG = {
   turtleWait = 30,     -- s it waits for another turtle in its way before going around
   trailFile = "oreminer.trail", -- the way it came (its way out, whatever the planner finds)
   askFuelBelow = 1000, -- at home, ask the base for fuel below this
+  inspectLeg = 8,      -- an inspect job plans its route this many stops at a time
   minDepth = 16,       -- a job's level is at least this far below home (never up through the base)
   -- (no floor Y: bedrock is found on the way down, whatever the dimension: settleLevel)
   mapEvery = 3,        -- out on a job: send the base its scans every this many (wireless modem)
@@ -94,9 +96,7 @@ local function save() writeFile(CFG.stateFile, S) end
 
 local function key(x, y, z) return x .. "," .. y .. "," .. z end
 
-local function dist(a, b)
-  return math.abs(a.x - b.x) + math.abs(a.y - b.y) + math.abs(a.z - b.z)
-end
+local dist = route.dist
 
 -- -------------------------------------------------------------- equipment --
 -- The Geo Scanner shares its upgrade slot with the wireless modem (link.lua).
@@ -664,7 +664,7 @@ end
 -- -------------------------------------------------------------- base link --
 local function status()
   -- (lanesDone: lanes finished; the base records what a scout job covered)
-  return { job = S and S.job, mined = S and S.mined or 0, map = pending(), lanesDone = S and S.lane or nil,
+  return { job = S and S.job, mined = S and S.mined or 0, minedBy = S and S.minedBy or nil, map = pending(), lanesDone = S and S.lane or nil,
            inspected = S and S.inspected or nil, floor = S and S.floor or nil }
 end
 
@@ -709,8 +709,9 @@ local function finished()
   return S.stop or (S.quantity and S.mined >= S.quantity)
 end
 
--- Go home, unload, report, and come back to where we were (unless stopped).
-local function serviceTrip(reason)
+-- Go home, unload, report, and come back to where we were (unless stopped,
+-- or `stay`: the caller goes on from home).
+local function serviceTrip(reason, stay)
   log("Returning home: " .. reason)
   local back = { x = S.pos.x, y = S.pos.y, z = S.pos.z }
   if not goHome() then error("Cannot reach home (" .. nav.surroundings() .. ")", 0) end
@@ -723,6 +724,7 @@ local function serviceTrip(reason)
     save()
     return
   end
+  if stay then return end
   if turtle.getFuelLevel() ~= "unlimited" and turtle.getFuelLevel() < 2 * dist(back, HOME) + CFG.fuelMargin then
     -- not enough to go back out and return: end the job here at home
     log("Low on fuel: ending the job at home")
@@ -755,6 +757,9 @@ local function mineList(ores)
       if dug and isOre(dug) then
         mined = mined + 1
         S.mined = S.mined + 1
+        local kind = C.oreKind(dug.name, oreKind(dug))
+        S.minedBy = S.minedBy or {}
+        S.minedBy[kind] = (S.minedBy[kind] or 0) + 1
       else
         log(("No %s at %s any more"):format(o.name, key(o.x, o.y, o.z)))
         if MAPPING then PEND.mined[#PEND.mined + 1] = { x = o.x, y = o.y, z = o.z }; savePend() end
@@ -855,16 +860,21 @@ end
 
 -- Stand next to it (one of its four sides: the reader reads what is in
 -- front), face it, read it with the block reader swapped in for the call.
+-- Not a side where another of the job's blocks is (a double chest, a chest
+-- by its spawner: not to be dug), and a side it can't reach costs a few
+-- tries, not a whole trip's: the next side then.
 local function inspectOne(t)
+  local taken = {}
+  for _, b in ipairs(S.inspect) do taken[key(b.x, b.y, b.z)] = true end
   local sides = {}
   for h = 0, 3 do
     local d = DIRS[h]
     local at = { x = t.x - d[1], y = t.y, z = t.z - d[3] }
-    sides[#sides + 1] = { h = h, at = at, d = dist(S.pos, at) }
+    if not taken[key(at.x, at.y, at.z)] then sides[#sides + 1] = { h = h, at = at, d = dist(S.pos, at) } end
   end
   table.sort(sides, function(a, b) return a.d < b.d end)
   for _, sd in ipairs(sides) do
-    if goTo(sd.at) then
+    if goTo(sd.at, CFG.orePatience) then
       turnTo(sd.h)
       local res = link.withTool("block_reader", function(p)
         return { name = p.getBlockName and p.getBlockName() or nil, data = p.getBlockData and p.getBlockData() or nil }
@@ -879,8 +889,52 @@ local function inspectOne(t)
   return { x = t.x, y = t.y, z = t.z, name = t.name, err = "can't get next to it" }
 end
 
+-- The next leg of an inspect job, from where it stands: up to inspectLeg
+-- of the blocks left, moved (in visiting order) to the front of what's left
+-- and saved, so a restart goes on with the same leg. Returns the fuel it takes:
+-- the leg, then home.
+local function planLeg()
+  local rest = {}
+  for i = S.inspectAt, #S.inspect do rest[#rest + 1] = S.inspect[i] end
+  local order = route.leg(S.pos, rest, CFG.inspectLeg)
+  local used, out = {}, {}
+  for _, i in ipairs(order) do out[#out + 1] = rest[i]; used[i] = true end
+  for i, t in ipairs(rest) do if not used[i] then out[#out + 1] = t end end
+  for i, t in ipairs(out) do S.inspect[S.inspectAt + i - 1] = t end
+  S.legEnd = S.inspectAt + #order - 1
+  save()
+  return route.length(S.pos, rest, order, HOME) + CFG.fuelMargin
+end
+
+local function fuelled(need)
+  if turtle.getFuelLevel() == "unlimited" then return true end
+  if turtle.getFuelLevel() < need then refuel(need) end
+  return turtle.getFuelLevel() >= need
+end
+
+-- A leg's fuel, or home for it (the base sends fuel to the home chest) and
+-- the leg replanned from there. false: none to be had (the job ends).
+local function fuelForLeg()
+  local need = planLeg()
+  if fuelled(need) then return true end
+  if dist(S.pos, HOME) > 0 then
+    serviceTrip("fuel for the next " .. (S.legEnd - S.inspectAt + 1) .. " block(s)", true)
+    if finished() then return false end
+    need = planLeg()
+  end
+  fuelUp(need)
+  if fuelled(need) then return true end
+  log(("Need %d fuel for the next leg, have %s: ending the job"):format(need, tostring(turtle.getFuelLevel())))
+  S.stop, S.stopReason = true, "fuel"
+  save()
+  return false
+end
+
 local function inspectAll()
   while S.inspectAt <= #S.inspect do
+    if not S.legEnd or S.inspectAt > S.legEnd then
+      if not fuelForLeg() then return end
+    end
     local why = needHome()
     if why then serviceTrip(why) end
     if finished() then return end
@@ -1089,11 +1143,11 @@ elseif args[1] == "serve" then
       -- rough fuel for the job: shaft both ways plus the furthest lane and back
       local reach = ((j.sector or 0) + (j.lanes or CFG.lanes)) * CFG.spacing + (j.length or CFG.length)
       local jy = j.y or home.y
-      if reply.inspect then -- (an inspect job: the furthest block, there and back)
-        reach, jy = 0, home.y
-        for _, t in ipairs(reply.inspect) do reach = math.max(reach, math.abs(t.x) + math.abs(t.y) + math.abs(t.z) + 2) end
-      end
       local needFuel = 2 * (math.abs(jy - home.y) + reach) + CFG.fuelMargin
+      if reply.inspect then -- (an inspect job: its first leg and home; it fuels up for each leg)
+        local o = { x = 0, y = 0, z = 0 }
+        needFuel = route.length(o, reply.inspect, route.leg(o, reply.inspect, CFG.inspectLeg), o) + CFG.fuelMargin
+      end
       fuelUp(needFuel + CFG.fuelMargin)
       -- the tools the job needs (an inspect job: a block reader), from the base
       local missing = {}

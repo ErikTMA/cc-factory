@@ -301,12 +301,7 @@ end
 -- y the median (where a job for it goes). The kind is the ore tag's when the
 -- scan had one, else read off the block name. Worked out again only when the
 -- map changed (it is drawn often).
-local function oreKind(map, name)
-  local tagged = map.isOre[name]
-  if type(tagged) == "string" and tagged ~= "" then return tagged end
-  local k = name:gsub("^[%w_]+:", ""):gsub("^deepslate_", ""):gsub("^nether_", ""):gsub("_ore$", "")
-  return k
-end
+local function oreKind(map, name) return C.oreKind(name, map.isOre[name]) end
 function M.oreSummary(F)
   local map = F.map
   local held = 0
@@ -587,19 +582,26 @@ function M.stop(F)
   end
 end
 
--- [ore] = { turtles = busy on it, mined = finished + in progress, queued = n }
+-- [kind] = { turtles = busy on it, mined = finished + in progress, queued = n }.
+-- Mined is by what was dug (a turtle's minedBy), whatever the job asked for:
+-- an all-ores job's iron is iron. ("all": its turtles and queue, no count of
+-- its own; F.totals.all is from before minedBy, a lump that can't be split.)
+local NO_COUNT = { all = true, ["-"] = true }
 function M.summary(F)
   local s = {}
   local function row(k)
-    s[k] = s[k] or { turtles = 0, mined = F.totals[k] or 0, queued = 0 }
+    s[k] = s[k] or { turtles = 0, mined = (not NO_COUNT[k] and F.totals[k]) or 0, queued = 0, nocount = NO_COUNT[k] }
     return s[k]
   end
-  for k in pairs(F.totals) do row(k) end
+  for k in pairs(F.totals) do if not NO_COUNT[k] then row(k) end end
   for _, t in pairs(F.turtles) do
     if t.role == "miner" and t.job and t.state ~= "idle" and t.state ~= "done" then
-      local r = row(oreKey(t.job))
-      r.turtles = r.turtles + 1
-      r.mined = r.mined + (t.mined or 0)
+      row(oreKey(t.job)).turtles = row(oreKey(t.job)).turtles + 1
+      if t.minedBy then
+        for k, n in pairs(t.minedBy) do row(k).mined = row(k).mined + n end
+      elseif not NO_COUNT[oreKey(t.job)] then
+        row(oreKey(t.job)).mined = row(oreKey(t.job)).mined + (t.mined or 0)
+      end
     end
   end
   for _, j in ipairs(F.queue) do local r = row(oreKey(j)); r.queued = r.queued + 1 end
@@ -1688,10 +1690,11 @@ end
 local inspectFor
 -- What a block reader can tell (oreminer: spawner mob, loot table, opened):
 -- F.inspected = { ["x,y,z"] = { name, mob, effects, boss, loot, opened, err,
--- at } }, in the base's frame. INSPECT UNKNOWN on FINDS queues a job for the
--- nearest spawners and loot chests not read yet; only a miner with a block
--- reader (READER accessory) takes it.
-M.INSPECT_MAX = 8
+-- at } }, in the base's frame. INSPECT UNKNOWN on FINDS queues one job for
+-- every spawner and loot chest not read yet (nearest first, up to
+-- INSPECT_MAX); the miner routes through them a leg at a time (route.lua),
+-- fuelling up at home between legs. Any miner takes it, bringing a block reader.
+M.INSPECT_MAX = 64
 
 -- every block in a queued or running inspect job (not to queue twice)
 local function inspecting(F)
@@ -1820,6 +1823,7 @@ function M.handle(F, from, msg)
   local prev = F.turtles[from] or {}
   F.turtles[from] = { id = from, label = msg.label, role = msg.role or prev.role or "miner",
                       state = msg.state, fuel = msg.fuel, mined = msg.mined or 0,
+                      minedBy = type(msg.minedBy) == "table" and msg.minedBy or nil,
                       -- (idle means idle: the job it reports then is its last one)
                       job = (msg.state ~= "idle" and msg.state ~= "done") and msg.job or nil,
                       seen = now(F), version = msg.version,
@@ -1915,7 +1919,13 @@ function M.handle(F, from, msg)
       F.counted[msg.job.id] = true
       oremap.release(F.map, msg.job.id)
       local k = oreKey(msg.job)
-      F.totals[k] = (F.totals[k] or 0) + (msg.mined or 0)
+      if type(msg.minedBy) == "table" then -- (by kind: what it dug)
+        for kind, n in pairs(msg.minedBy) do
+          if type(n) == "number" then F.totals[kind] = (F.totals[kind] or 0) + n end
+        end
+      else -- (a turtle from before minedBy)
+        F.totals[k] = (F.totals[k] or 0) + (msg.mined or 0)
+      end
       if msg.job.rule then F.ruleJobs[msg.job.rule] = nil end
       M.scoutDone(F, msg.job, msg.lanesDone) -- (scout or auto-mine: lanes covered)
       F.note = ("%s finished: %d %s"):format(label(F, from), msg.mined or 0, k)

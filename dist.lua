@@ -44,11 +44,27 @@ function M.load(manifest, dir)
            installer = read(fs.combine(dir, manifest.installer)) }
 end
 
+-- `names` and every release file they require (require("x") in the source:
+-- the code says what it needs, no second list to keep in step), each once.
+local function withRequires(files, names)
+  local seen, out = {}, {}
+  local function add(n)
+    if seen[n] or not files[n] then return end
+    seen[n] = true
+    out[#out + 1] = n
+    for m in files[n]:gmatch('require%("([%w_]+)"%)') do add(m .. ".lua") end
+  end
+  for _, n in ipairs(names) do add(n) end
+  return out
+end
+M.withRequires = withRequires
+
 -- Write the installer onto every disk in a drive the base can see: the disk's
 -- startup.lua, the boot files in dist/, and install.cfg for the next turtle.
 -- A floppy is too small for every turtle file: the disk carries the boot
--- files and the program of the role in `install`; the turtle starts with
--- version "boot", so its first status brings it the whole release.
+-- files and the program of the role in `install` (with what they require);
+-- the turtle starts with version "boot", so its first status brings it the
+-- whole release.
 -- `api` is CC's peripheral API (injected for the harness).
 function M.writeDisk(api, release, install)
   local written = 0
@@ -59,7 +75,7 @@ function M.writeDisk(api, release, install)
       write(fs.combine(mount, "startup.lua"), release.installer)
       local names = { table.unpack(release.boot) }
       names[#names + 1] = release.programs[install.role]
-      for _, name in ipairs(names) do write(fs.combine(mount, "dist/" .. name), release.files[name]) end
+      for _, name in ipairs(withRequires(release.files, names)) do write(fs.combine(mount, "dist/" .. name), release.files[name]) end
       local cfg = {}
       for k, v in pairs(install) do cfg[k] = v end
       cfg.version = "boot"

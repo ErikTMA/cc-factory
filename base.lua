@@ -70,7 +70,8 @@ local function drawTurtles(UI, out, w, row)
   table.sort(keys)
   for _, k in ipairs(keys) do
     local r = s[k]
-    put(out, 1, row, ("%-10s %6d mined  %d turtle%s%s"):format(k, r.mined, r.turtles,
+    -- ("all": its turtles only; what they dig is counted under each ore)
+    put(out, 1, row, ("%-10s %s%d turtle%s%s"):format(k, r.nocount and "" or (("%6d mined  "):format(r.mined)), r.turtles,
       r.turtles == 1 and "" or "s", r.queued > 0 and (", " .. r.queued .. " queued") or ""), colors.lightGray)
     row = row + 1
   end

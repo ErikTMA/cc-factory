@@ -56,6 +56,14 @@ C.TINY = { "utilitarian:tiny_charcoal", "utilitarian:tiny_coal",
   "actuallyadditions:tiny_charcoal", "actuallyadditions:tiny_coal" }
 function C.isFuel(name) return C.FUEL[name] ~= nil end
 
+-- An ore's kind ("iron": iron_ore and deepslate_iron_ore): its c:ores/<kind>
+-- tag's when it has one (`tag`: that kind), else read off the block name.
+-- One rule for the base's ORES tab and what a turtle says it mined.
+function C.oreKind(name, tag)
+  if type(tag) == "string" and tag ~= "" then return tag end
+  return (tostring(name):gsub("^[%w_]+:", ""):gsub("^deepslate_", ""):gsub("^nether_", ""):gsub("_ore$", ""))
+end
+
 -- ---------------------------------------------------------------- trees --
 -- Per sapling kind: `spacing` between tree spots, from how far the tree's
 -- LOGS reach sideways (worldgen data in the 1.21.1 jars; leaves don't stop a

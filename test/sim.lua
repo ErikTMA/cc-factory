@@ -13,7 +13,8 @@ for _, f in ipairs(load(readAll(DIR .. "/manifest.lua"), "manifest", "t", {})().
   if name and not MODULES_EXTRA[name] then MODULES_EXTRA[name] = readAll(DIR .. "/" .. f) end
 end
 local MODULES = { oreconf = readAll(DIR .. "/oreconf.lua"), tmove = readAll(DIR .. "/tmove.lua"),
-                  link = readAll(DIR .. "/link.lua"), nav = readAll(DIR .. "/nav.lua") }
+                  link = readAll(DIR .. "/link.lua"), nav = readAll(DIR .. "/nav.lua"),
+                  route = readAll(DIR .. "/route.lua") }
 
 -- yield to the scheduler when running as one of several coroutines
 local function yieldIfCo()
@@ -841,19 +842,9 @@ do
   check(text:find("T1") and text:find("T2") and text:find("T3"), "monitor lists all three turtles")
 end
 
-print("scenario: INSPECT: a miner (nothing picked for it) takes the job with the block reader it brings,")
-print("          goes to each spawner / chest, faces it, reads it, gives the reader back at the end;")
-print("          the base gets the mob, the loot table and whether it was opened")
-do
-  local W = newWorld(21, 0, { span = 40, ymin = -30, ymax = 6 })
-  -- a dungeon: a spawner and a Lootr chest, inside stone
-  W.set(6, -10, 8, "minecraft:spawner")
-  W.set(9, -10, 8, "lootr:lootr_chest")
-  W.blockData = {
-    ["6,-10,8"] = { id = "minecraft:mob_spawner", SpawnData = { entity = { id = "minecraft:skeleton",
-      active_effects = { { id = "minecraft:speed", amplifier = 2 } } } } },
-    ["9,-10,8"] = { id = "lootr:lootr_chest", LootTable = "minecraft:chests/simple_dungeon", LootrHasBeenOpened = 0 },
-  }
+-- a miner at 0,0,0 (no reader of its own), storage holding one block reader;
+-- the base has mapped `blocks` and INSPECT UNKNOWN is pressed
+local function inspectRun(W, blocks)
   local homes = { { x = 0, z = 0, h = 0 } }
   local stock = { ["advancedperipherals:block_reader"] = 1 }
   local B, fleet = runFleet(W, homes, function(Base, B)
@@ -883,11 +874,27 @@ do
       W.chest[item] = (W.chest[item] or 0) + m
       return m
     end
-    oremap.scan(B.map, { x = 7, y = -10, z = 8 }, 8, {
-      { x = 6, y = -10, z = 8, name = "minecraft:spawner" }, { x = 9, y = -10, z = 8, name = "lootr:lootr_chest" } })
+    for _, b in ipairs(blocks) do oremap.scan(B.map, b, 0, { b }) end
     Base.inspectUnknown(B)
   end)
-  local f = fleet[1]
+  return B, fleet[1], stock
+end
+
+print("scenario: INSPECT: a miner (nothing picked for it) takes the job with the block reader it brings,")
+print("          goes to each spawner / chest, faces it, reads it, gives the reader back at the end;")
+print("          the base gets the mob, the loot table and whether it was opened")
+do
+  local W = newWorld(21, 0, { span = 40, ymin = -30, ymax = 6 })
+  -- a dungeon: a spawner and a Lootr chest, inside stone
+  W.set(6, -10, 8, "minecraft:spawner")
+  W.set(9, -10, 8, "lootr:lootr_chest")
+  W.blockData = {
+    ["6,-10,8"] = { id = "minecraft:mob_spawner", SpawnData = { entity = { id = "minecraft:skeleton",
+      active_effects = { { id = "minecraft:speed", amplifier = 2 } } } } },
+    ["9,-10,8"] = { id = "lootr:lootr_chest", LootTable = "minecraft:chests/simple_dungeon", LootrHasBeenOpened = 0 },
+  }
+  local B, f, stock = inspectRun(W, { { x = 6, y = -10, z = 8, name = "minecraft:spawner" },
+                                      { x = 9, y = -10, z = 8, name = "lootr:lootr_chest" } })
   check(not f.err, "ran without error: " .. tostring(f.err))
   local sp, ch = (B.inspected or {})["6,-10,8"], (B.inspected or {})["9,-10,8"]
   check(sp and sp.mob == "minecraft:skeleton" and sp.effects == "speed 3", "the spawner: skeleton, speed 3: " ..
@@ -902,6 +909,36 @@ do
   for i = 1, 16 do local it = f.T.inv[i]; if it and it.name == "advancedperipherals:block_reader" then carried = true end end
   check(not carried and stock["advancedperipherals:block_reader"] == 1,
     "it fetched the reader from its chest (facing it), and gave it back: in storage again")
+end
+
+print("scenario: INSPECT UNKNOWN routes: 12 blocks at two sites, east and west, the base's")
+print("          nearest-first list alternating between them: one press, one job; the miner")
+print("          plans its legs (route.lua) and crosses between the sites once a leg, not every block")
+do
+  local W = newWorld(22, 0, { span = 40, ymin = -30, ymax = 6, noOre = true })
+  local blocks = {}
+  for i = 0, 5 do
+    blocks[#blocks + 1] = { x = 24 + i, y = -10, z = 2, name = "minecraft:spawner" }
+    blocks[#blocks + 1] = { x = -(24 + i), y = -10, z = 2, name = "lootr:lootr_chest" }
+  end
+  W.blockData = {}
+  for _, b in ipairs(blocks) do
+    W.set(b.x, b.y, b.z, b.name)
+    W.blockData[b.x .. "," .. b.y .. "," .. b.z] = b.name == "minecraft:spawner"
+      and { SpawnData = { entity = { id = "minecraft:zombie" } } } or { LootTable = "minecraft:chests/simple_dungeon" }
+  end
+  local B, f = inspectRun(W, blocks)
+  check(not f.err, "ran without error: " .. tostring(f.err))
+  local read = 0
+  for _, b in ipairs(blocks) do
+    local r = (B.inspected or {})[b.x .. "," .. b.y .. "," .. b.z]
+    if r and (r.mob or r.loot) then read = read + 1 end
+  end
+  check(read == 12, "all 12 read in one job: " .. read)
+  check(f.T.x == 0 and f.T.y == 0 and f.T.z == 0, "back home")
+  -- a site to the other and back is ~60 moves; the base's order crosses 11 times
+  -- (~700). Routed: out to one site, through it, across once, through it, home.
+  check(f.T.moves < 260, "a route, not a zigzag between the sites: " .. f.T.moves .. " moves")
 end
 
 print("scenario: a job above its home (coal's old Y 96 from a base at 77): it mines below home")
@@ -1329,7 +1366,34 @@ do
   check(st.stop == true and st.done == true, "turtle stopped and finished the job")
   check(st.lane < st.lanes, ("stopped early (lane %d of %d)"):format(st.lane + 1, st.lanes))
   check(f.T.x == 0 and f.T.y == 0 and f.T.z == 0, "back home")
-  check(B.totals.all ~= nil, "base counted the stopped job: " .. tostring(B.totals.all))
+  local sum = 0
+  for _, n in pairs(B.totals) do sum = sum + n end
+  check(B.counted[st.job.id] and B.totals.all == nil and sum == st.mined,
+    "base counted the stopped job, by kind: " .. sum .. " of " .. tostring(st.mined))
+end
+
+print("scenario: an ALL ORES job: the base counts what was dug under each ore (iron, coal, ...),")
+print("          not one lump under 'all'; FETCHING shows 'all' only for its turtles")
+do
+  local W = newWorld(8, 1, { span = 60, ymin = -30, ymax = 6 })
+  local B, fleet, _, screen = runFleet(W, { { x = 0, z = 0, h = 1 } }, function(Base, B)
+    B.cfg.job = { lanes = 1, length = 32 }
+    Base.selectOre(B, "iron"); Base.toggleOnly(B); B.sel.y = -10; B.sel.qty = 7 -- all ores, no limit
+    Base.start(B)
+  end)
+  local f = fleet[1]
+  check(not f.err, "ran without error: " .. tostring(f.err))
+  local st = load("return " .. f.files["oreminer.state"])()
+  local sum, kinds = 0, {}
+  for k, n in pairs(B.totals) do sum = sum + n; kinds[#kinds + 1] = k .. "=" .. n end
+  table.sort(kinds)
+  check(st.mined > 0 and sum == st.mined and B.totals.all == nil,
+    ("all %d dug, counted by kind: %s"):format(st.mined, table.concat(kinds, " ")))
+  check((B.totals.iron or 0) > 0 and (B.totals.coal or 0) > 0, "iron and coal each their own row")
+  local lines = {}
+  for _, l in pairs(screen) do if type(l) == "string" then lines[#lines + 1] = l end end
+  local text = table.concat(lines, "\n")
+  check(text:find("iron%s+%d+ mined") and not text:find("all%s+%d+ mined"), "no 'all  N mined' row, iron has its own")
 end
 
 print(failures == 0 and "ALL PASSED" or (failures .. " FAILURE(S)"))
