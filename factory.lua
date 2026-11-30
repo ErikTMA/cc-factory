@@ -1858,9 +1858,38 @@ local function canInspect(F, id)
   return M.hasAccessory(F, id, "READER") or readerInStorage(F)
 end
 
+-- A queued INSPECT / COLLECT job and why it hasn't gone out yet (live: "Nothing
+-- left to inspect" while all 15 were in a queued job no miner could take: no
+-- block reader anywhere, every miner on AUTO MINE). nil: none queued.
+function M.inspectWaiting(F)
+  for _, j in ipairs(F.queue) do
+    if j.inspect then
+      local why
+      local reader = not j.collect and C.READER_ITEM
+      local haveReader = readerInStorage(F)
+      for id in pairs(F.turtles) do if M.hasAccessory(F, id, "READER") then haveReader = true end end
+      if reader and not haveReader then
+        why = (F.toolWants or {})[reader] and "no block reader yet: the base crafts one (FACTORY: raw needed)"
+              or "no block reader in storage"
+      else
+        local free = 0
+        for id, t in pairs(F.turtles) do
+          if (t.role or "miner") == "miner" and (t.state == "idle" or t.state == "done") and homeOf(F, id) then free = free + 1 end
+        end
+        why = free == 0 and ("no free miner (Auto share %d%%)"):format(F.autoShare or 100) or "next free miner takes it"
+      end
+      return j, why
+    end
+  end
+end
+
 function M.inspectUnknown(F)
   local all = M.inspectTargets(F)
-  if #all == 0 then F.note = "Nothing left to inspect"; return nil end
+  if #all == 0 then
+    local j, why = M.inspectWaiting(F)
+    F.note = j and ("Already queued: #%d %s; waiting: %s"):format(j.id, M.jobText(j), why) or "Nothing left to inspect"
+    return nil
+  end
   local list = {}
   for i = 1, math.min(M.INSPECT_MAX, #all) do list[i] = all[i] end
   -- (the job brings its own block reader: fetched with its supply, given

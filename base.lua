@@ -294,13 +294,23 @@ local function drawFinds(UI, out, w, row, h)
   -- INSPECT UNKNOWN: a miner with a block reader reads the spawners and chests
   local unknown = 0
   for _, f in ipairs(list) do unknown = unknown + (f.unknown or 0) end
-  local il = ("INSPECT UNKNOWN (%d)"):format(unknown)
+  local new = #factory.inspectTargets(F)
+  local il = new < unknown and ("INSPECT UNKNOWN (%d, %d in a job)"):format(new, unknown - new)
+             or ("INSPECT UNKNOWN (%d)"):format(unknown)
   button(UI, out, 1, row, #il + 2, il, false, function() factory.inspectUnknown(F) end)
   -- COLLECT SPAWNERS: the read ones, of the mobs switched on (all, unless
   -- tapped off below), boxed with Mekanism's Cardboard Boxes
   local cl = ("COLLECT SPAWNERS (%d)"):format(#factory.collectTargets(F))
-  button(UI, out, #il + 4, row, #cl + 2, cl, false, function() factory.collectSpawners(F) end)
+  local cx = #il + 4
+  if cx + #cl + 1 > w then row, cx = row + 1, 1 end -- (a narrow monitor: its own row)
+  button(UI, out, cx, row, #cl + 2, cl, false, function() factory.collectSpawners(F) end)
   row = row + 1
+  -- a queued inspect / collect job: why it hasn't gone out
+  local wj, why = factory.inspectWaiting(F)
+  if wj then
+    put(out, 1, row, ("#%d %s waits: %s"):format(wj.id, factory.jobText(wj), why):sub(1, w), colors.orange)
+    row = row + 1
+  end
   local mobs = factory.spawnerMobs(F)
   if #mobs > 0 then
     put(out, 1, row, "mobs:", colors.lightGray)

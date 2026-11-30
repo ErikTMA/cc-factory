@@ -2668,12 +2668,19 @@ do
     "queued: the 3 readable blocks, nearest first (not the geode), no READER picked anywhere")
   check(job.tools and job.tools[1] == READER, "the job brings a block reader")
   check(F.toolWants and F.toolWants[READER] and F.note:find("crafting"), "none in storage: one is crafted first: " .. F.note)
-  check(factory.inspectUnknown(F) == nil and F.note:find("Nothing left"), "asked again: they're in a job already")
+  -- (live: "Nothing left to inspect" while all were in a job no miner could take)
+  check(factory.inspectUnknown(F) == nil and F.note:find("Already queued: #%d+ inspect 3 blocks") and F.note:find("no block reader"),
+    "asked again: they're in a queued job, and why it waits: " .. F.note)
   local r1 = factory.handle(F, 301, { type = "status", state = "idle", role = "miner", label = "m-301", fuel = 9000 })
   check(r1.type ~= "job", "no block reader anywhere yet: no miner takes it")
   -- the reader is made (or put in storage): the next idle miner takes the job
   W.inv["minecraft:barrel_1"].insert(READER, 1)
   F.deps.storage.forget()
+  local states = {}
+  for id, t in pairs(F.turtles) do states[id] = t.state; t.state = "assigned" end
+  local _, why = factory.inspectWaiting(F)
+  check(why and why:find("no free miner"), "a reader, every miner out (live: all on AUTO MINE): " .. tostring(why))
+  for id, st in pairs(states) do F.turtles[id].state = st end
   local r0 = factory.handle(F, 300, { type = "status", state = "idle", role = "miner", label = "m-300", fuel = 9000 })
   check(r0.type == "job" and r0.job.tools and r0.job.tools[1] == READER, "a reader in storage: the job goes out, with its tool list")
   -- a miner that couldn't get it after all hands it back: the front of the queue
