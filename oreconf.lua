@@ -185,6 +185,32 @@ function C.buildSteps(role, from)
   return out
 end
 
+-- What a turtle item is called (CC 1.120.2 en_us: "Advanced %s %s Turtle",
+-- "%s %s Turtle"; adjectives: CC's upgrade.*.adjective, AP 0.8.2a's
+-- turtle.advancedperipherals.*; checked in the jars): the names a FINISHED
+-- turtle of `role` can have (its two upgrades either way round). A labelled
+-- one is called by its label: never one of these.
+C.UPGRADE_ADJECTIVE = {
+  ["minecraft:diamond_pickaxe"] = "Mining", ["minecraft:crafting_table"] = "Crafty",
+  ["computercraft:wireless_modem_normal"] = "Wireless", ["computercraft:wireless_modem_advanced"] = "Ender",
+  ["advancedperipherals:geo_scanner"] = "Geo", ["minecraft:compass"] = "Compass",
+}
+function C.readyNames(role)
+  local up = C.ROLES[role].upgrades
+  local tier = C.ROLES[role].tier or "advanced"
+  local adj = {}
+  for i, item in ipairs(up) do adj[i] = C.UPGRADE_ADJECTIVE[item] end
+  local names = {}
+  local function name(a, b)
+    local mid = b and (a .. " " .. b) or a
+    names[(tier == "advanced" and "Advanced " or "") .. mid .. " Turtle"] = true
+  end
+  if #adj == 1 and adj[1] then name(adj[1])
+  elseif #adj == 2 and adj[1] and adj[2] then name(adj[1], adj[2]); name(adj[2], adj[1]) end
+  return names
+end
+function C.turtleItem(role) return TIERS[C.ROLES[role].tier or "advanced"].turtle end
+
 function C.allBuildSteps(role)
   local up = C.ROLES[role].upgrades
   local t = TIERS[C.ROLES[role].tier or "advanced"]

@@ -113,6 +113,14 @@ over rednet. Friends-only server: base-ID pinning, no signing.
   `suspicious_dusted_gravel`. (Chipped's `suspicious_*` trapdoors/pumpkins
   and SecurityCraft's `suspicious_*_mine` are not brushable loot: the mines
   are why miners never dig `suspicious_` anything.)
+- A turtle item's name says its upgrades (CC 1.120.2 en_us
+  `block.computercraft.turtle_advanced.upgraded_twice` = "Advanced %s %s
+  Turtle"; adjectives `upgrade.minecraft.diamond_pickaxe.adjective` "Mining",
+  crafting table "Crafty", wireless modem "Wireless"; AP 0.8.2a
+  `turtle.advancedperipherals.geoscanner_turtle` "Geo", `compass_turtle`
+  "Compass"): a finished miner in storage is "Advanced Geo Mining Turtle" (or
+  Mining Geo) and is placed as it is (factory readyNames); a labelled one
+  shows its label.
 - A turtle item keeps its computer: dug and placed again, it is the same
   computer ID with the same files (and upgrades). A turtle from storage on
   the build spot is therefore wiped and installed by the disk (install.lua),

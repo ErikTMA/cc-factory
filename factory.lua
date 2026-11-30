@@ -742,12 +742,30 @@ local function usableStock(F)
   return stock
 end
 
+-- A FINISHED turtle of `role` in storage (its upgrades, no label: by its
+-- name, C.readyNames): placed as it is (live: two finished miners in a
+-- barrel, and the base crafted new ones). Barrels only (their stacks' names
+-- can be read).
+local function readyAccept(role)
+  local names = C.readyNames(role)
+  return function(d) return names[d.displayName] == true end
+end
+local function readyCount(F, role)
+  local S = F.deps.storage
+  if S.kind ~= "barrels" or not S.countWhere then return 0 end
+  local item = C.turtleItem(role)
+  if (S.list()[item] or 0) == 0 then return 0 end
+  return S.countWhere(item, readyAccept(role)) or 0
+end
+
 -- AE2-style: the build step to start at for `role`, by what is in storage: a
--- plain turtle of its tier skips to the upgrades (3), a plain computer to the
--- body (2), else from the start (1).
+-- finished turtle of the role: past the last step (#steps + 1: no crafting,
+-- straight onto the build spot); a plain turtle of its tier skips to the
+-- upgrades (3), a plain computer to the body (2), else from the start (1).
 local function startFor(F, role, stock)
   stock = stock or usableStock(F)
   local all = C.allBuildSteps(role)
+  if readyCount(F, role) >= 1 then return #all + 1 end
   if (stock[all[2].result] or 0) >= 1 then return 3 end
   if (stock[all[1].result] or 0) >= 1 then return 2 end
   return 1
@@ -825,7 +843,7 @@ end
 
 -- Deliver `items` ({[item]=n}) into the assembler, after pulling out what it
 -- holds except the `keep` cells.
-local function stage(F, from, items, keep)
+local function stage(F, from, items, keep, accepts)
   local ok, why = clearAssembler(F, from, keep)
   if not ok then return false, why end
   local S = F.deps.storage
@@ -835,7 +853,7 @@ local function stage(F, from, items, keep)
   table.sort(names)
   for _, item in ipairs(names) do
     local n = items[item]
-    local moved = S.send(name, item, n, acceptFor(item))
+    local moved = S.send(name, item, n, (accepts and accepts[item]) or acceptFor(item))
     if moved < n then return false, ("only %d of %d %s in storage"):format(moved, n, item) end
   end
   return true
@@ -1349,6 +1367,14 @@ handleAssemblerStep = function(F, from, msg, o)
     F.deps.writeInstall(copy(o.install))
     o.from = startFor(F, o.role) -- AE2-style: skip what storage already has
     local steps = C.buildSteps(o.role, o.from)
+    if #steps == 0 then -- a finished one from storage: onto the build spot as it is
+      local item = C.turtleItem(o.role)
+      local ok, why = stage(F, from, { [item] = 1 }, nil, { [item] = readyAccept(o.role) })
+      if not ok then failOrder(F, o, why); return { type = "ok" } end
+      o.step = "place"
+      F.note = ("Build #%d: a finished %s from storage"):format(o.id, o.role)
+      return { type = "place", order = o.id }
+    end
     local ok, why = stage(F, from, stepItems(steps[1]))
     if not ok then failOrder(F, o, why); return { type = "ok" } end
     F.note = ("Building a %s turtle (#%d)%s"):format(o.role, o.id,

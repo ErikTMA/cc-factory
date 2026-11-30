@@ -252,7 +252,11 @@ local function baseNetwork()
     local T = id and W.turtles[id]
     if T and turtleShared(T) then return T end
   end
-  local function intoTurtle(T, item, n)
+  local function intoTurtle(T, item, n, meta)
+    if meta then -- (an item with data: a turtle with its upgrades and computer, as CC keeps it)
+      for i = 1, 16 do if not T.inv[i] then T.inv[i] = { name = item, count = 1, meta = meta }; return 1 end end
+      return 0
+    end
     local moved = 0
     for i = 1, 16 do
       local s = T.inv[i]
@@ -315,7 +319,7 @@ local function baseNetwork()
       local s = I.slots[slot]
       local TT = netTurtle(a[1])
       if s and TT then
-        local moved = intoTurtle(TT, s.name, math.min(limit or s.count, s.count))
+        local moved = intoTurtle(TT, s.name, math.min(limit or s.count, s.count), s.meta)
         I.take(slot, moved)
         return moved
       end
@@ -1297,6 +1301,40 @@ do
   local first = Cf.buildSteps("miner", factory.startFor(F, "miner"))[1]
   check(factory.startFor(F, "miner") == 2 and first.grid[6] == "computercraft:computer_advanced" and not first.keep,
     "a computer in storage: starts at step 2, the computer goes into cell 6")
+end
+
+print("scenario: a FINISHED miner in storage (live: two in a barrel, and the base wanted to craft")
+print("          new ones): placed as it is, nothing crafted; a turtle with other upgrades isn't one")
+do
+  factory.addHome(F, { x = 12, y = 0, z = 0, facing = "north", role = "miner", source = "cfg" })
+  newInv("minecraft:chest_62", 12, 0, 0)
+  W.set(12, 0, -2, "computercraft:wired_modem_full")
+  local B = W.inv["minecraft:barrel_1"]
+  local function freeSlot() for i = 1, B.size do if not B.slots[i] then return i end end end
+  B.slots[freeSlot()] = { name = "computercraft:turtle_advanced", count = 1, nbt = "MINING-ONLY",
+                          displayName = "Advanced Mining Turtle" }
+  B.slots[freeSlot()] = { name = "computercraft:turtle_advanced", count = 1, nbt = "READY",
+                          displayName = "Advanced Geo Mining Turtle",
+                          meta = { left = "advancedperipherals:geo_scanner", right = "minecraft:diamond_pickaxe" } }
+  B.insert("minecraft:coal", 32)
+  local goldBefore = stock()["minecraft:gold_ingot"] or 0
+  local craftedBefore = 0
+  for _, n in pairs(F.crafted or {}) do craftedBefore = craftedBefore + n end
+  F.deps.storage.forget()
+  check(factory.startFor(F, "miner") == 4, "a finished miner in storage: no step to craft (" .. factory.startFor(F, "miner") .. ")")
+  local o = factory.orderTurtle(F, "miner", true)
+  local ok = runUntil(function() return o.arrived == true end, 200000)
+  check(ok, "built from storage and arrived: " .. tostring(F.note))
+  local craftedAfter = 0
+  for _, n in pairs(F.crafted or {}) do craftedAfter = craftedAfter + n end
+  check(craftedAfter == craftedBefore and (stock()["minecraft:gold_ingot"] or 0) == goldBefore, "nothing crafted, no gold used")
+  local left = {}
+  for _, I in pairs(W.inv) do for _, st in pairs(I.slots) do if st.nbt then left[st.nbt] = true end end end
+  check(not left.READY and left["MINING-ONLY"], "the finished one was used; the pickaxe-only one stays")
+  local T
+  for _, t in pairs(W.turtles) do if t.x == 12 and t.z == -1 then T = t end end
+  check(T and (T.left == "advancedperipherals:geo_scanner" or T.right == "advancedperipherals:geo_scanner"),
+    "it is home with its scanner")
 end
 
 print("scenario: the factory builds a surveyor: it surveys from the build spot and parks next to")
