@@ -548,13 +548,16 @@ local function turtleApi(T)
     -- as an item, its contents go to the digger too
     if b == TURTLE_ITEM and (tostring(T.left):find("pickaxe") or tostring(T.right):find("pickaxe")) then
       local other = turtleAt(x, y, z)
+      local meta
       if other then
         for i = 1, 16 do local st = other.inv[i]; if st then addItem(T, st.name, st.count, st.meta) end end
         W.turtles[other.id] = nil
         other.dug = true
+        -- (as CC: the item keeps its computer, so its files, and its upgrades)
+        meta = { id = other.id, files = other.files, left = other.left, right = other.right, label = other.label }
       end
       W.set(x, y, z, nil)
-      addItem(T, TURTLE_ITEM, 1)
+      addItem(T, TURTLE_ITEM, 1, meta)
       return true
     end
     if not b or b == "minecraft:bedrock" or b:find("^computercraft") or b:find("chest") or b:find("barrel")
@@ -652,9 +655,13 @@ local function turtleApi(T)
     if not s or not s.name:find("^computercraft:turtle_") then return false end
     local x, y, z = front()
     if W.get(x, y, z) then return false end
-    local id = scheduler.nextId; scheduler.nextId = id + 1
-    local N = newTurtleEntity(id, x, y, z, T.h)
+    -- (a turtle item that was a turtle before comes back as that computer:
+    -- same ID, same files; CC keeps them with the item)
+    local id = s.meta and s.meta.id
+    if not id then id = scheduler.nextId; scheduler.nextId = id + 1 end
+    local N = newTurtleEntity(id, x, y, z, T.h, s.meta and s.meta.files)
     N.left, N.right = s.meta and s.meta.left, s.meta and s.meta.right
+    N.label = s.meta and s.meta.label
     T.inv[T.sel] = nil
     return true
   end
@@ -1651,6 +1658,59 @@ do
   F.orders[2].arrived, F.orders[3].arrived = true, true
   check(factory.installData(F).order == nil, "all arrived: a plain miner's")
   F.orders = keepOrders
+end
+
+print("scenario: placing a build: a turtle item keeps its computer, so the assembler places the")
+print("          turtle it just made, and never picks up a working one from the spot (live: #4")
+print("          picked up #3, stuck there, and placed it again; #4 and #5 never came)")
+do
+  local ax, ay, az = 2100, 40, 2100              -- assembler; build spot east of it
+  local A2 = newTurtleEntity(160, ax, ay, az, 1)
+  A2.left, A2.right = "minecraft:crafting_table", "minecraft:diamond_pickaxe"
+  for _, name in ipairs(manifest.turtle) do A2.files[name] = repoFile(name) end
+  local env = turtleEnv(A2)
+  local lib = assert(load(A2.files["assembler.lua"], "assembler", "t", env))("--lib")
+  local function run(fn)
+    local res
+    local co = coroutine.create(function() res = { fn() } end)
+    scheduler.cos[#scheduler.cos + 1] = { T = A2, co = co }
+    runUntil(function() return coroutine.status(co) == "dead" end, 5000)
+    return table.unpack(res or {})
+  end
+  -- 1. a working turtle on the spot (switched on, like #3 was): not picked up
+  local old = newTurtleEntity(161, ax + 1, ay, az, 0, { ["agent.cfg"] = ser({ role = "miner" }) })
+  old.on = true
+  -- (as the last build step leaves it: the finished turtle in slot 2, selected)
+  A2.inv[2] = { name = TURTLE_ITEM, count = 1, meta = { left = "advancedperipherals:geo_scanner", right = "minecraft:diamond_pickaxe" } }
+  A2.sel = 2
+  local ok, why = run(lib.placeTurtle)
+  check(not ok and tostring(why):find("busy") and turtleAt(ax + 1, ay, az) == old and not old.dug,
+    "a switched-on turtle on the spot: left there, the build waits: " .. tostring(why))
+  -- 2. switched off (left by a failed build): picked up, and the NEW one placed
+  old.on = false
+  ok, why = run(lib.placeTurtle)
+  local placed = turtleAt(ax + 1, ay, az)
+  check(ok and placed and placed.id ~= 161 and placed.left == "advancedperipherals:geo_scanner",
+    "a switched-off one is picked up; the turtle it made goes on the spot: #" .. tostring(placed and placed.id) .. " " .. tostring(why))
+  local kept
+  for i = 1, 16 do local st = A2.inv[i]; if st and st.meta and st.meta.id == 161 then kept = st end end
+  check(kept and kept.meta.files["agent.cfg"], "the picked-up one is an item that still is computer 161, files and all")
+  W.turtles[A2.id] = nil; W.set(ax, ay, az, nil)
+  if placed then W.turtles[placed.id] = nil; W.set(ax + 1, ay, az, nil) end
+end
+
+print("scenario: a built turtle that never reports in is built again (it holds its home and counts")
+print("          for the fleet only that long)")
+do
+  local keepOrders, keepHomes = F.orders, F.homes
+  F.homes = { { id = 4, role = "miner", x = 1, y = 1, z = -5, facing = "west", owner = "order:4" } }
+  F.orders = { { id = 4, role = "miner", state = "built", step = "loadout", builtAt = W.clock - 100, install = { order = 4 } } }
+  factory.tick(F)
+  check(F.orders[1].state == "built", "just built: waited for")
+  F.orders[1].builtAt = W.clock - 1000
+  factory.tick(F)
+  check(F.orders[1].state == "queued" and F.homes[1].owner == nil, "never came: queued again, its home free for the rebuild")
+  F.orders, F.homes = keepOrders, keepHomes
 end
 
 print("scenario: an update with a path in a file name is rejected")
@@ -3008,6 +3068,9 @@ end
 print("scenario: DEFRAG packs storage: copper takes the upgraded barrel's slots, the redstone moves out;")
 print("          drawers, a double chest and pearls as the mods do them; nothing lost")
 do
+  -- (only DEFRAG moves items here: no builds from earlier scenarios)
+  local keepOrders = F.orders
+  F.orders = {}
   local storageNames = {}
   local function storageTotals()
     local total, used, seenInv = {}, 0, {}
@@ -3139,6 +3202,7 @@ do
   local cobbleSlots = 0
   for _, st in pairs(chest.slots) do if st.name == "minecraft:cobblestone" then cobbleSlots = cobbleSlots + 1 end end
 
+  F.orders = keepOrders
 end
 
 print("scenario: DEFRAG with storage nearly full (2 free slots): every inventory still ends SORTED from")

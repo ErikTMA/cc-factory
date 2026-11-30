@@ -113,6 +113,24 @@ over rednet. Friends-only server: base-ID pinning, no signing.
   `suspicious_dusted_gravel`. (Chipped's `suspicious_*` trapdoors/pumpkins
   and SecurityCraft's `suspicious_*_mine` are not brushable loot: the mines
   are why miners never dig `suspicious_` anything.)
+- A turtle item keeps its computer: dug and placed again, it is the same
+  computer ID with the same files (and upgrades). A turtle from storage on
+  the build spot is therefore wiped and installed by the disk (install.lua),
+  and the assembler places the turtle it just made, never one it picked up.
+- Mekanism 10.7.19 Cardboard Box with a turtle (jars, not yet tried live):
+  `turtle.place()` with an empty box, facing a block, boxes it. CC 1.120.2
+  `TurtlePlaceCommand.deploy` first uses the item on the block in front
+  (clicked face toward the turtle); NeoForge `PlatformHelperImpl.useOn` calls
+  `ItemStack.onItemUseFirst`, which is where `ItemBlockCardboardBox` boxes;
+  it requires the player NOT sneaking (`TurtlePlayer` never sneaks), a
+  destroy speed other than -1, the block not in `mekanism:cardboard_blacklist`
+  (`#c:relocation_not_supported`, beds, doors, `minecraft:trial_spawner`,
+  `minecraft:vault`; Twilight Forest adds its boss spawners) nor its mod in
+  `general.toml` `modBlacklist` (this server: waystones, hyperbox), then
+  `mayInteract`, `mayUseItemAt` and a `BlockEvent.BreakEvent` not cancelled
+  (claims). `minecraft:spawner` and `apotheosis:boss_spawner` qualify. The box
+  block's loot table copies `mekanism:block_data`, so digging the box gives a
+  box item still holding the spawner.
 - Player Detector `isPlayerInRange(range, name)` (AP 0.8.2a,
   `PlayerDetectorPeripheral` -> `CoordUtil.isInRange`): for a range other than
   -1 the player must be in the detector's own level (dimension), then within

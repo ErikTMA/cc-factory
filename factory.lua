@@ -30,6 +30,7 @@ local PERSIST = { "turtles", "queue", "nextJobId", "nextSector", "totals", "coun
 local CRAFT_PAUSE = 60      -- seconds without craft jobs after one failed
 
 local BUILD_TIMEOUT = 600   -- seconds of assembler silence before a build is given up
+local ARRIVE_TIMEOUT = 900  -- s a built turtle has to report in before its build is done again
 local TURTLE_GONE = 7200    -- seconds unseen before a turtle stops counting for the fleet
 local MAX_FAILS = 3         -- failed builds in a row before automatic ordering pauses
 
@@ -1382,7 +1383,7 @@ handleAssemblerStep = function(F, from, msg, o)
     o.step = "loadout"
     return { type = "loadout", order = o.id, items = list }
   elseif msg.state == "powered" then
-    o.state, o.lastReply, F.failStreak = "built", nil, 0
+    o.state, o.lastReply, F.failStreak, o.builtAt = "built", nil, 0, now(F)
     F.note = ("Built a %s turtle (#%d); it is installing"):format(o.role, o.id)
     return { type = "ok" }
   end
@@ -2161,6 +2162,16 @@ function M.tick(F)
   -- ores held for a job nobody has any more (its turtle gone, its "done" lost)
   for id in pairs(oremap.holders(F.map)) do
     if not jobActive(F, id) then oremap.release(F.map, id); F.mapDirty = true end
+  end
+  -- a built turtle that never reported in (live: #4 and #5, switched on and
+  -- never seen: the assembler had placed an old turtle instead): built again;
+  -- until then it counts for the fleet and holds its home
+  for _, b in ipairs(F.orders) do
+    if b.state == "built" and not b.arrived and now(F) - (b.builtAt or b.lastSeen or 0) > ARRIVE_TIMEOUT then
+      homes.release(F, "order:" .. b.id)
+      b.state, b.step, b.assembler, b.install, b.builtAt, b.home = "queued", 0, nil, nil, nil, nil
+      F.note = ("Build #%d: its turtle never reported in; building it again"):format(b.id)
+    end
   end
   -- a build whose assembler went silent
   local o = buildingOrder(F)

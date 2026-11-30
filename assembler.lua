@@ -212,23 +212,36 @@ local function craftStep(step)
   return true
 end
 
+-- The turtle it just finished goes on the build spot. Picked BEFORE anything
+-- comes off the spot: a turtle item keeps its computer and files, and
+-- placing one picked up there boots that old turtle (live: build #4 picked up
+-- #3, stuck on the spot, and placed it again instead of the new one).
+-- On the spot: a turtle that is switched OFF was left by a failed build: it
+-- is picked up (the base takes it back). One that is ON is a live turtle (the
+-- last build leaving, one stuck there): it is waited for, never picked up.
+local SPOT_WAIT = 120 -- s
 local function placeTurtle()
-  if turtle.detect() then
-    -- a turtle left behind by an earlier failed build: pick it up (it goes back
-    -- to storage with the rest)
-    local ok, b = turtle.inspect()
-    if not (ok and b.name:find("^computercraft:turtle") and turtle.dig()) then
-      return false, "build spot in front is not empty"
-    end
-  end
   local slot
   for i = 1, 16 do
     local d = turtle.getItemDetail(i)
-    if d and d.name:find("^computercraft:turtle_") then slot = i end
+    if d and d.name:find("^computercraft:turtle_") then slot = i; break end
   end
   if not slot then return false, "no finished turtle to place" end
+  for t = 1, SPOT_WAIT do
+    if not turtle.detect() then break end
+    local ok, b = turtle.inspect()
+    if not (ok and b.name:find("^computercraft:turtle")) then return false, "build spot in front is not empty" end
+    local okOn, on = pcall(peripheral.call, "front", "isOn")
+    if okOn and on == false then
+      if not turtle.dig() then return false, "can't pick up the turtle left on the build spot (no pickaxe?)" end
+    else
+      if t % 20 == 1 then log("A working turtle is on the build spot: waiting for it to leave") end
+      sleep(1)
+    end
+  end
+  if turtle.detect() then return false, "build spot busy: a working turtle is still on it" end
   turtle.select(slot)
-  if not turtle.place() then return false, "could not place the turtle" end
+  if not turtle.place() then turtle.select(1); return false, "could not place the turtle" end
   turtle.select(1)
   return true
 end
@@ -269,6 +282,7 @@ local function collect(r)
 end
 
 -- ------------------------------------------------------------------ main --
+if ... == "--lib" then return { placeTurtle = placeTurtle } end -- (the harness)
 if not turtle.craft then error("The assembler needs a crafting table upgrade", 0) end
 if not link.hasModem() then
   error("The assembler needs a wired modem touching it (enabled), or a wireless modem", 0)
