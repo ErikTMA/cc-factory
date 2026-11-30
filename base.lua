@@ -296,7 +296,23 @@ local function drawFinds(UI, out, w, row, h)
   for _, f in ipairs(list) do unknown = unknown + (f.unknown or 0) end
   local il = ("INSPECT UNKNOWN (%d)"):format(unknown)
   button(UI, out, 1, row, #il + 2, il, false, function() factory.inspectUnknown(F) end)
+  -- COLLECT SPAWNERS: the read ones, of the mobs switched on (all, unless
+  -- tapped off below), boxed with Mekanism's Cardboard Boxes
+  local cl = ("COLLECT SPAWNERS (%d)"):format(#factory.collectTargets(F))
+  button(UI, out, #il + 4, row, #cl + 2, cl, false, function() factory.collectSpawners(F) end)
   row = row + 1
+  local mobs = factory.spawnerMobs(F)
+  if #mobs > 0 then
+    put(out, 1, row, "mobs:", colors.lightGray)
+    local x = 7
+    for _, m in ipairs(mobs) do
+      local lbl = ("%s %d"):format(m.key, m.n)
+      if x + #lbl + 1 > w then row = row + 1; x = 7 end
+      button(UI, out, x, row, #lbl + 2, lbl, not m.off, function() factory.toggleMob(F, m.key) end)
+      x = x + #lbl + 3
+    end
+    row = row + 1
+  end
   put(out, 1, row, ("%-31s %3s %5s %4s %5s %4s"):format("what", "n", "x", "y", "z", "dist"):sub(1, w), colors.lightGray)
   row = row + 1
   local per = math.max(1, h - row - 2)

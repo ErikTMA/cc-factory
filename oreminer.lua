@@ -796,7 +796,7 @@ end
 -- Not a side where another of the job's blocks is (a double chest, a chest
 -- by its spawner: not to be dug), and a side it can't reach costs a few
 -- tries, not a whole trip's: the next side then.
-local function inspectOne(t)
+local function besideFacing(t)
   local taken = {}
   for _, b in ipairs(S.inspect) do taken[key(b.x, b.y, b.z)] = true end
   local sides = {}
@@ -809,17 +809,61 @@ local function inspectOne(t)
   for _, sd in ipairs(sides) do
     if goTo(sd.at, CFG.orePatience) then
       turnTo(sd.h)
-      local res = link.withTool("block_reader", function(p)
-        return { name = p.getBlockName and p.getBlockName() or nil, data = p.getBlockData and p.getBlockData() or nil }
-      end)
-      if not res then return { x = t.x, y = t.y, z = t.z, name = t.name, err = "no block reader" } end
-      local info = summarize(t, res.name, res.data)
-      log(("Inspected %s at %s: %s"):format(tostring(info.name), key(t.x, t.y, t.z),
-        tostring(info.mob or info.loot or info.boss or "nothing to read")))
-      return info
+      return true
     end
   end
-  return { x = t.x, y = t.y, z = t.z, name = t.name, err = "can't get next to it" }
+  return false
+end
+
+local function inspectOne(t)
+  if not besideFacing(t) then return { x = t.x, y = t.y, z = t.z, name = t.name, err = "can't get next to it" } end
+  local res = link.withTool("block_reader", function(p)
+    return { name = p.getBlockName and p.getBlockName() or nil, data = p.getBlockData and p.getBlockData() or nil }
+  end)
+  if not res then return { x = t.x, y = t.y, z = t.z, name = t.name, err = "no block reader" } end
+  local info = summarize(t, res.name, res.data)
+  log(("Inspected %s at %s: %s"):format(tostring(info.name), key(t.x, t.y, t.z),
+    tostring(info.mob or info.loot or info.boss or "nothing to read")))
+  return info
+end
+
+-- ------------------------------------------------------- collect spawners --
+-- An empty Cardboard Box: one with no data (`nbt` in the detail: a full box
+-- holds a block). The slot, and how many.
+local function emptyBoxes()
+  local first, n = nil, 0
+  for i = 1, 16 do
+    local d = turtle.getItemDetail(i)
+    if d and d.name == C.BOX_ITEM and not d.nbt then first = first or i; n = n + d.count end
+  end
+  return first, n
+end
+
+-- Box the spawner and bring it along: beside it, facing it, an empty box
+-- placed on it (Mekanism boxes the block a player uses it on; the turtle's
+-- player doesn't sneak: PLAN.md), then the box dug: an item holding the
+-- spawner. Only on the block it came for: a box placed on air is just a box.
+local function boxOne(t)
+  local out = { x = t.x, y = t.y, z = t.z, name = t.name }
+  if not emptyBoxes() then out.err = "no empty cardboard box"; return out end
+  if not besideFacing(t) then out.err = "can't get next to it"; return out end
+  local ok, b = turtle.inspect()
+  if not (ok and b.name == t.name) then out.err = "not there any more"; return out end
+  turtle.select((emptyBoxes()))
+  turtle.place()
+  ok, b = turtle.inspect()
+  if not (ok and b.name == C.BOX_ITEM) then
+    turtle.select(1)
+    out.err = "the box didn't take it (claimed, or on Mekanism's blacklist)"
+    log(("Couldn't box %s at %s"):format(t.name, key(t.x, t.y, t.z)))
+    return out
+  end
+  local dug = turtle.dig()
+  turtle.select(1)
+  if not dug then out.err = "boxed, but couldn't pick the box up"; return out end
+  out.collected = true
+  log(("Boxed %s at %s"):format(t.name, key(t.x, t.y, t.z)))
+  return out
 end
 
 -- The next leg of an inspect job, from where it stands: up to inspectLeg
@@ -871,9 +915,16 @@ local function inspectAll()
     local why = needHome()
     if why then serviceTrip(why) end
     if finished() then return end
-    S.inspected[#S.inspected + 1] = inspectOne(S.inspect[S.inspectAt])
+    local r = (S.job and S.job.collect and boxOne or inspectOne)(S.inspect[S.inspectAt])
+    S.inspected[#S.inspected + 1] = r
     S.inspectAt = S.inspectAt + 1
     save()
+    if r.err == "no empty cardboard box" then
+      log("Out of empty boxes: home with what it has")
+      S.stop, S.stopReason = true, "boxes"
+      save()
+      return
+    end
   end
 end
 
@@ -908,8 +959,18 @@ local function settleLevel()
   save()
 end
 
+-- What a job brings and keeps through its trips home: its tools (a block
+-- reader) and its items (cardboard boxes, empty or full).
+local function jobKeeps(job)
+  if not job then return nil end
+  local list = {}
+  for _, t in ipairs(job.tools or {}) do list[#list + 1] = t end
+  for item in pairs(job.items or {}) do list[#list + 1] = item end
+  return list
+end
+
 local function run()
-  link.holdTools(S.job and S.job.tools) -- (also after a restart mid-job)
+  link.holdTools(jobKeeps(S.job)) -- (also after a restart mid-job)
   settleLevel()
   if S.inspect then
     inspectAll()
@@ -971,7 +1032,9 @@ local function newJob(job, home, known, inspect)
   if job.y and job.y - home.y > -CFG.minDepth then
     log(("Y %d is not below home (Y %d): mining at Y %d instead"):format(job.y, home.y, home.y + S.dy))
   end
-  if inspect then
+  if inspect and job.collect then
+    log(("Job: box %d spawner(s) with cardboard boxes and bring them home."):format(#inspect))
+  elseif inspect then
     log(("Job: inspect %d block(s) with the block reader."):format(#inspect))
   elseif job.scout then
     log(("Job: scout at %s, %d lane(s) of %d: scans every %d, mines nothing."):format(
@@ -1094,11 +1157,19 @@ elseif args[1] == "serve" then
         return #missing > 0
       end
       if lacking() then atChest(function() link.supply({ tools = missing }) end) end
+      -- the items it uses up (a collect job's empty boxes): at least one to go
+      local function noItems()
+        for item in pairs(j.items or {}) do
+          if item == C.BOX_ITEM and select(2, emptyBoxes()) == 0 then return item end
+        end
+      end
+      if j.items and noItems() then atChest(function() link.supply({ items = j.items }) end) end
       if turtle.getFuelLevel() ~= "unlimited" and turtle.getFuelLevel() < needFuel then
         log(("Need about %d fuel for that job, have %d: handing it back"):format(needFuel, turtle.getFuelLevel()))
         link.talk("no fuel", { job = j, need = needFuel }, false)
         sleep(30)
-      elseif lacking() then
+      elseif lacking() or (j.items and noItems()) then
+        if j.items and noItems() then missing[#missing + 1] = noItems() end
         log("The base had no " .. table.concat(missing, ", ") .. " for that job: handing it back")
         link.talk("no tool", { job = j, need = missing }, false)
         sleep(30)

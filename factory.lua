@@ -25,7 +25,7 @@ M.QTY = { 8, 16, 32, 64, 128, 256, 0 } -- job sizes on the monitor; 0 = no limit
 local PERSIST = { "turtles", "queue", "nextJobId", "nextSector", "totals", "counted", "toolWants",
                   "orders", "nextOrderId", "homes", "nextHomeId", "buildSpot", "gpsWanted", "anchor", "ruleJobs", "lastFail", "failStreak",
                   "hammer", "tinyFuel", "craft", "nextCraftId", "crafted",
-                  "saplings", "boneMeal", "dismantle", "scoutAuto", "scouted", "mineAuto", "minedLanes", "inspected", "floorY", "autoShare", "dim" }
+                  "saplings", "boneMeal", "dismantle", "scoutAuto", "scouted", "mineAuto", "minedLanes", "inspected", "floorY", "autoShare", "dim", "mobsOff" }
 
 local CRAFT_PAUSE = 60      -- seconds without craft jobs after one failed
 
@@ -284,6 +284,9 @@ local function oreKey(job) return job and (job.only or "all") or "-" end
 
 function M.jobText(job)
   if not job then return "-" end
+  if job.inspect and job.collect then
+    return ("collect %d spawner%s"):format(#job.inspect, #job.inspect == 1 and "" or "s")
+  end
   if job.inspect then return ("inspect %d block%s"):format(#job.inspect, #job.inspect == 1 and "" or "s") end
   if job.scout then
     return ("scout %s@Y%s"):format(job.area and ("area " .. (job.area + 1) .. " ") or "", tostring(job.y))
@@ -969,6 +972,20 @@ function M.supply(F, from, req, have)
   end
   if F.boneMeal and (req.bonemeal or 0) > 0 then want("bonemeal", "minecraft:bone_meal", req.bonemeal) end
   if (req.dirt or 0) > 0 then want("dirt", "minecraft:dirt", req.dirt) end
+  -- a job's items, counted (a collect job's empty Cardboard Boxes: never a
+  -- full one, which has data: `nbt` in its detail)
+  for item, n in pairs(type(req.items) == "table" and req.items or {}) do
+    if type(item) == "string" and type(n) == "number" and n > 0 then
+      local left = n - (have[item] or 0)
+      if left > 0 and (stock[item] or 0) > 0 then
+        local m = S.send(chest, item, math.min(left, stock[item]), function(d) return d.nbt == nil end)
+        stock[item] = stock[item] - m
+        if m > 0 then sent[item] = (sent[item] or 0) + m end
+        left = left - m
+      end
+      if left > 0 then short[item] = left end
+    end
+  end
   -- tools for its toolbelt: one each it lacks; none in storage: the base
   -- crafts one if it can (M.toolsToCraft), the next ask takes it. A
   -- forester set to shear gets the shears and the Weak Automata Core too.
@@ -1858,6 +1875,72 @@ function M.inspectUnknown(F)
   return job
 end
 
+-- ------------------------------------------------------- collect spawners --
+-- COLLECT SPAWNERS on FINDS: a miner takes empty Cardboard Boxes, boxes each
+-- spawner a block reader has read (its mob known) and brings it home: the
+-- INSPECT job's route and legs (job.inspect = the blocks, job.collect = what
+-- to do there). A mob filter picks which: every mob on, unless switched
+-- off (F.mobsOff[key]). Collected: F.inspected[k].collected, off the map.
+function M.mobKey(r)
+  if r.boss then return "boss" end
+  return r.mob and (tostring(r.mob):gsub("^minecraft:", "")) or nil
+end
+local function spawnersRead(F)
+  local out = {}
+  for k, r in pairs(F.inspected or {}) do
+    local key = M.mobKey(r)
+    if key and not r.collected and C.SPAWNER_BLOCKS[r.name or ""] then
+      local x, y, z = oremap.unkey(k)
+      if oremap.get(F.map, x, y, z) == r.name then out[#out + 1] = { x = x, y = y, z = z, name = r.name, key = key } end
+    end
+  end
+  return out
+end
+-- FINDS' mob filter: { { key, n, off } }, most first
+function M.spawnerMobs(F)
+  local by = {}
+  for _, sp in ipairs(spawnersRead(F)) do by[sp.key] = (by[sp.key] or 0) + 1 end
+  local list = {}
+  for key, n in pairs(by) do list[#list + 1] = { key = key, n = n, off = (F.mobsOff or {})[key] == true } end
+  table.sort(list, function(a, b) if a.n ~= b.n then return a.n > b.n end return a.key < b.key end)
+  return list
+end
+function M.toggleMob(F, key)
+  F.mobsOff = F.mobsOff or {}
+  F.mobsOff[key] = (not F.mobsOff[key]) or nil
+  F.note = ("Collect %s spawners: %s"):format(key, F.mobsOff[key] and "OFF" or "ON")
+end
+-- the spawners to collect: read, mob on, not in a job; nearest the base first
+function M.collectTargets(F)
+  local busy, out = inspecting(F), {}
+  for _, sp in ipairs(spawnersRead(F)) do
+    if not (F.mobsOff or {})[sp.key] and not busy[oremap.key(sp.x, sp.y, sp.z)] then out[#out + 1] = sp end
+  end
+  table.sort(out, function(a, b)
+    local da, db = a.x * a.x + a.z * a.z + a.y * a.y, b.x * b.x + b.z * b.z + b.y * b.y
+    if da ~= db then return da < db end
+    return oremap.key(a.x, a.y, a.z) < oremap.key(b.x, b.y, b.z)
+  end)
+  return out
+end
+function M.collectSpawners(F)
+  local all = M.collectTargets(F)
+  if #all == 0 then F.note = "No spawners to collect (INSPECT UNKNOWN reads their mobs first)"; return nil end
+  local ok, stock = pcall(F.deps.storage.list)
+  local boxes = ok and type(stock) == "table" and stock[C.BOX_ITEM] or 0
+  if boxes == 0 then F.note = "No Cardboard Boxes in storage (Mekanism)"; return nil end
+  local list = {}
+  for i = 1, math.min(M.INSPECT_MAX, #all, boxes) do
+    local sp = all[i]
+    list[i] = { x = sp.x, y = sp.y, z = sp.z, name = sp.name }
+  end
+  local job = { inspect = list, collect = true, items = { [C.BOX_ITEM] = #list }, lanes = 0, length = 0, id = F.nextJobId }
+  F.nextJobId = F.nextJobId + 1
+  F.queue[#F.queue + 1] = job
+  F.note = ("Queued: collect %d of %d spawner%s"):format(#list, #all, #all == 1 and "" or "s")
+  return job
+end
+
 -- the blocks of an inspect job, in the miner's frame (from its home)
 inspectFor = function(F, id, job)
   if not job.inspect then return nil end
@@ -1876,8 +1959,17 @@ function M.storeInspected(F, id, list)
   for _, r in ipairs(list) do
     if type(r) == "table" and r.x and r.y and r.z then
       local k = oremap.key(h.x + r.x, h.y + r.y, h.z + r.z)
-      F.inspected[k] = { name = r.name, mob = r.mob, effects = r.effects, boss = r.boss, loot = r.loot,
-                         opened = r.opened, err = r.err, at = now(F) }
+      if r.collected then -- (a collect job: boxed and brought home: gone from the world)
+        F.inspected[k] = F.inspected[k] or { name = r.name }
+        F.inspected[k].collected, F.inspected[k].at = true, now(F)
+        oremap.mined(F.map, { { x = h.x + r.x, y = h.y + r.y, z = h.z + r.z } })
+        F.findsCache, F.mapDirty = nil, true
+      elseif r.err and F.inspected[k] and (F.inspected[k].mob or F.inspected[k].boss) then
+        F.inspected[k].err = r.err -- (a collect that failed: what was read stays)
+      else
+        F.inspected[k] = { name = r.name, mob = r.mob, effects = r.effects, boss = r.boss, loot = r.loot,
+                           opened = r.opened, err = r.err, at = now(F) }
+      end
     end
   end
   F.inspectedRev = (F.inspectedRev or 0) + 1
@@ -2031,7 +2123,11 @@ function M.handle(F, from, msg)
       M.scoutDone(F, msg.job, msg.lanesDone) -- (scout or auto-mine: lanes covered)
       F.note = ("%s finished: %d %s"):format(label(F, from), msg.mined or 0, k)
     end
-    if msg.state == "no tool" and msg.job then
+    if msg.state == "no tool" and msg.job and msg.job.collect then
+      -- no empty Cardboard Boxes to be had: the base can't craft them
+      t.job = nil
+      F.note = ("%s got no empty Cardboard Boxes: collect cancelled"):format(label(F, from))
+    elseif msg.state == "no tool" and msg.job then
       -- it couldn't get the job's tools: back to the front, for when there are
       table.insert(F.queue, 1, msg.job)
       t.job = nil
@@ -2062,7 +2158,7 @@ function M.handle(F, from, msg)
         -- the first job it can do (an inspect job needs a block reader and a home)
         local pick
         for i, j in ipairs(F.queue) do
-          if not j.inspect or canInspect(F, from) then pick = i; break end
+          if not j.inspect or (j.collect and homeOf(F, from)) or canInspect(F, from) then pick = i; break end
         end
         if pick then
           local job = table.remove(F.queue, pick)

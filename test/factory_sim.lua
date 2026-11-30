@@ -3040,6 +3040,25 @@ do
   check(btn and btn.x1 == 1 and btn.x2 == 57, "a whole row is the button")
   check(UIlib.touch(UI, 30, btn and btn.y or 0) == "find spawner" and said[1] and said[1]:find("^%[name:\"spawner"),
     "a tap puts its waypoint in chat: " .. tostring(said[1]))
+  -- COLLECT SPAWNERS and the mob filter: one read zombie spawner
+  oremap.scan(F.map, { x = 3, y = -20, z = 3 }, 0, { { x = 3, y = -20, z = 3, name = "minecraft:spawner" } })
+  F.inspected = F.inspected or {}
+  F.inspected["3,-20,3"] = { name = "minecraft:spawner", mob = "minecraft:zombie" }
+  F.findsCache, F.mobsOff = nil, nil
+  local function redraw()
+    UI.buttons, screen = {}, {}
+    UIlib.draw(UI, mon)
+    local b = {}
+    for _, bb in ipairs(UI.buttons) do b[bb.label] = bb end
+    return b
+  end
+  local bs = redraw()
+  check(bs["COLLECT SPAWNERS (1)"] and bs["zombie 1"], "COLLECT SPAWNERS (1) and a 'zombie 1' mob button (on)")
+  if bs["zombie 1"] then UIlib.touch(UI, bs["zombie 1"].x1, bs["zombie 1"].y) end
+  bs = redraw()
+  check(F.mobsOff and F.mobsOff.zombie and bs["COLLECT SPAWNERS (0)"], "tapped: zombies off, nothing to collect")
+  F.inspected["3,-20,3"], F.mobsOff, F.findsCache = nil, nil, nil
+  oremap.del(F.map, 3, -20, 3)
   -- $finds in chat: the nearest of each kind, as waypoints
   local reply = factory.chatCommand(F, "someone", "$finds")
   check(reply and reply:find('%[name:"stronghold portal room 1", x:160, y:40, z:%-260%]'), "$finds: " .. tostring(reply))
@@ -3050,6 +3069,28 @@ do
   check(factory.findWaypoint(F, factory.finds(F)[1]) == nil, "no anchor: no waypoint")
   check(factory.chatCommand(F, "someone", "$finds"):find("%$build"), "no anchor: $finds says to $build")
   F.map, F.anchor, F.findsCache = keepMap, keepAnchor, nil
+end
+
+print("scenario: a collect job's supply: empty Cardboard Boxes only, never one holding a spawner")
+do
+  newInv("minecraft:chest_81")
+  F.turtles[81] = { id = 81, role = "miner", label = "miner-81", chest = "minecraft:chest_81", state = "idle" }
+  local B = W.inv["minecraft:barrel_1"]
+  local function freeSlot() for i = 1, B.size do if not B.slots[i] then return i end end end
+  local full = freeSlot()
+  B.slots[full] = { name = "mekanism:cardboard_box", count = 1, nbt = "SPAWNER-IN-IT" } -- (first: a careless pick takes it)
+  B.slots[freeSlot()] = { name = "mekanism:cardboard_box", count = 3 }
+  F.held = nil; F.deps.storage.forget()
+  local r = factory.supply(F, 81, { items = { ["mekanism:cardboard_box"] = 2 } }, {})
+  local got, fullSent = 0, false
+  for _, st in pairs(W.inv["minecraft:chest_81"].slots) do
+    if st.name == "mekanism:cardboard_box" then got = got + st.count; if st.nbt then fullSent = true end end
+  end
+  check(r and r.type == "supplied" and got == 2 and not fullSent, ("2 empty boxes sent, the full one kept: %d%s"):format(got, fullSent and ", a full one!" or ""))
+  check(B.slots[full] and B.slots[full].nbt == "SPAWNER-IN-IT", "the box with the spawner is still in storage")
+  W.inv["minecraft:chest_81"].slots, B.slots[full] = {}, nil
+  for i, st in pairs(B.slots) do if st.name == "mekanism:cardboard_box" then B.slots[i] = nil end end
+  F.turtles[81], F.held = nil, nil; F.deps.storage.forget()
 end
 
 print("scenario: SHEAR for one forester: its supply brings shears and a Weak Automata Core and says so;")

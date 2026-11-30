@@ -77,9 +77,18 @@ local function newTurtle(W, startHeading, fuel, start)
               sel = 1, inv = {}, moves = 0,
               left = "advancedperipherals:geo_scanner", right = "minecraft:diamond_pickaxe" }
   local function front() local d = DIRS[T.h]; return T.x + d[1], T.y, T.z + d[2] end
-  local function addItem(name)
-    for i = 1, 16 do local s = T.inv[i]; if s and s.name == name and s.count < 64 then s.count = s.count + 1; return true end end
-    for i = 1, 16 do if not T.inv[i] then T.inv[i] = { name = name, count = 1 }; return true end end
+  -- (an item with data, `nbt`: never stacks with another; like CC, a dug
+  -- item goes to the selected slot first, then the next free one)
+  local function addItem(name, nbt)
+    for k = 0, 15 do
+      local i = (T.sel - 1 + k) % 16 + 1
+      local s = T.inv[i]
+      if s and s.name == name and s.count < 64 and not nbt and not s.nbt then s.count = s.count + 1; return true end
+    end
+    for k = 0, 15 do
+      local i = (T.sel - 1 + k) % 16 + 1
+      if not T.inv[i] then T.inv[i] = { name = name, count = 1, nbt = nbt }; return true end
+    end
     return true -- full: item dropped on floor (like CC)
   end
   local function drops(name)
@@ -91,7 +100,14 @@ local function newTurtle(W, startHeading, fuel, start)
     local b = W.get(x, y, z)
     if not b then return false end
     if b == "minecraft:bedrock" or b:find("^computercraft:") or b == "minecraft:chest" then return false end
-    W.set(x, y, z, nil); addItem(drops(b))
+    W.set(x, y, z, nil)
+    if b == "mekanism:cardboard_box" then -- (its loot table copies the block it holds)
+      local held = W.boxed and W.boxed[x .. "," .. y .. "," .. z]
+      if W.boxed then W.boxed[x .. "," .. y .. "," .. z] = nil end
+      addItem(b, held and ("box:" .. held) or nil)
+    else
+      addItem(drops(b))
+    end
     if W.onDig then W.onDig(x, y, z, b) end
     if oreName(b) then W.mined = (W.mined or 0) + 1 end
     W.dug = W.dug or {}
@@ -129,7 +145,23 @@ local function newTurtle(W, startHeading, fuel, start)
   function api.getFuelLimit() return 20000 end
   function api.select(i) T.sel = i; return true end
   function api.getItemCount(i) return T.inv[i] and T.inv[i].count or 0 end
-  function api.getItemDetail(i) local s = T.inv[i]; return s and { name = s.name, count = s.count } or nil end
+  function api.getItemDetail(i) local s = T.inv[i]; return s and { name = s.name, count = s.count, nbt = s.nbt } or nil end
+  -- an empty Cardboard Box used on the block in front boxes it (Mekanism
+  -- 10.7.19: not sneaking, not blacklisted: trial spawners, vaults); on air
+  -- it is placed as a plain box block. Anything else: as CC, false.
+  function api.place()
+    local s = T.inv[T.sel]
+    if not s or s.name ~= "mekanism:cardboard_box" or s.nbt then return false end
+    local fx, fy, fz = front()
+    local b = W.get(fx, fy, fz)
+    if b == "minecraft:trial_spawner" or b == "minecraft:vault" or b == "minecraft:bedrock" then return false end
+    if W.claimed and W.claimed[fx .. "," .. fy .. "," .. fz] then return false end -- (a claim cancels the break event)
+    W.set(fx, fy, fz, "mekanism:cardboard_box")
+    if b then W.boxed = W.boxed or {}; W.boxed[fx .. "," .. fy .. "," .. fz] = b end
+    s.count = s.count - 1
+    if s.count <= 0 then T.inv[T.sel] = nil end
+    return true
+  end
   function api.refuel(n)
     local s = T.inv[T.sel]
     if not s or s.name ~= "minecraft:coal" then return false end
@@ -844,9 +876,9 @@ end
 
 -- a miner at 0,0,0 (no reader of its own), storage holding one block reader;
 -- the base has mapped `blocks` and INSPECT UNKNOWN is pressed
-local function inspectRun(W, blocks)
+local function inspectRun(W, blocks, act, stock)
   local homes = { { x = 0, z = 0, h = 0 } }
-  local stock = { ["advancedperipherals:block_reader"] = 1 }
+  stock = stock or { ["advancedperipherals:block_reader"] = 1 }
   local B, fleet = runFleet(W, homes, function(Base, B)
     B.anchor = { wx = 0, wy = 0, wz = 0 }
     table.insert(B.homes, { id = 1, x = 0, y = 0, z = 0, facing = "north", role = "miner", source = "cfg", owner = 101 })
@@ -875,7 +907,7 @@ local function inspectRun(W, blocks)
       return m
     end
     for _, b in ipairs(blocks) do oremap.scan(B.map, b, 0, { b }) end
-    Base.inspectUnknown(B)
+    if act then act(Base, B) else Base.inspectUnknown(B) end
   end)
   return B, fleet[1], stock
 end
@@ -939,6 +971,43 @@ do
   -- a site to the other and back is ~60 moves; the base's order crosses 11 times
   -- (~700). Routed: out to one site, through it, across once, through it, home.
   check(f.T.moves < 260, "a route, not a zigzag between the sites: " .. f.T.moves .. " moves")
+end
+
+print("scenario: COLLECT SPAWNERS: the read spawners of the mobs switched on (skeleton off): the")
+print("          miner fetches empty cardboard boxes, boxes each, digs the box, brings it home;")
+print("          the base marks it collected and it leaves the map; one in a claim refuses the box")
+do
+  local W = newWorld(23, 0, { span = 40, ymin = -30, ymax = 6, noOre = true })
+  local blocks = { { x = 6, y = -10, z = 8, name = "minecraft:spawner" }, { x = 14, y = -10, z = 8, name = "minecraft:spawner" },
+                   { x = -8, y = -10, z = 5, name = "minecraft:spawner" } }
+  for _, b in ipairs(blocks) do W.set(b.x, b.y, b.z, b.name) end
+  local mobs = { "minecraft:zombie", "minecraft:skeleton", "minecraft:spider" }
+  local B, f, stock = inspectRun(W, blocks, function(Base, B)
+    B.inspected = {}
+    for i, b in ipairs(blocks) do
+      B.inspected[b.x .. "," .. b.y .. "," .. b.z] = { name = b.name, mob = mobs[i] }
+    end
+    local list = Base.spawnerMobs(B)
+    check(#list == 3 and not list[1].off and not list[2].off and not list[3].off, "the mob filter: all on by default")
+    Base.toggleMob(B, "skeleton")
+    -- (the spider spawner is in someone's claim: the box is refused)
+    W.claimed = { ["-8,-10,5"] = true }
+    local job = Base.collectSpawners(B)
+    check(job and job.collect and #job.inspect == 2, "queued: 2 (the skeleton's switched off): " .. tostring(B.note))
+  end, { ["mekanism:cardboard_box"] = 5 })
+  check(not f.err, "ran without error: " .. tostring(f.err))
+  local zk, sk, tk = "6,-10,8", "14,-10,8", "-8,-10,5"
+  check(W.get(6, -10, 8) == nil and not (W.boxed or {})[zk], "the zombie spawner was boxed and the box dug up")
+  check(W.get(14, -10, 8) == "minecraft:spawner", "the skeleton's (off) left where it is")
+  check(W.get(-8, -10, 5) == "minecraft:spawner", "the claimed one refused the box and is still there")
+  check(B.inspected[zk].collected and not B.inspected[tk].collected and B.inspected[tk].err,
+    "base: the zombie's collected, the other one says why not: " .. tostring(B.inspected[tk].err))
+  check(oremap.get(B.map, 6, -10, 8) == nil and oremap.get(B.map, 14, -10, 8) == "minecraft:spawner", "collected: off the map")
+  local carried = 0
+  for i = 1, 16 do local it = f.T.inv[i]; if it and it.name == "mekanism:cardboard_box" then carried = carried + it.count end end
+  check(carried == 0 and stock["mekanism:cardboard_box"] == 5,
+    "both boxes back home (one holding the spawner) and into storage: " .. tostring(stock["mekanism:cardboard_box"]))
+  check(f.T.x == 0 and f.T.y == 0 and f.T.z == 0, "back home")
 end
 
 print("scenario: a job above its home (coal's old Y 96 from a base at 77): it mines below home")

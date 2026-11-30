@@ -157,6 +157,11 @@ C.ACCESSORIES = {
     what = "block reader: INSPECT on FINDS reads spawners (the mob) and chests (loot, opened)" },
 }
 C.READER_ITEM = "advancedperipherals:block_reader"
+-- Mekanism's Cardboard Box: a turtle placing an empty one on a spawner boxes
+-- it, digging the box brings it home (Mekanism 10.7.19 + CC 1.120.2, jars:
+-- PLAN.md). Empty: no `nbt` in its item detail; a full one has one.
+C.BOX_ITEM = "mekanism:cardboard_box"
+C.SPAWNER_BLOCKS = { ["minecraft:spawner"] = true, ["apotheosis:boss_spawner"] = true }
 C.ACCESSORY_ITEMS = {}
 -- (an accessory's items are tools too: asked for, sent, crafted when there is a recipe)
 for _, a in ipairs(C.ACCESSORIES) do
