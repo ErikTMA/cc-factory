@@ -782,6 +782,18 @@ local function playerPos(user)
   end
 end
 
+-- Was it said at this base? The player within CHAT_RANGE of this base's
+-- Player Detector, in its dimension (AP 0.8.2a isPlayerInRange(range, name):
+-- for a range other than -1 the player must be in the detector's level, then
+-- the distance from the detector block; checked in the jar). nil: no
+-- detector, can't tell.
+local function saidHere(user)
+  if not (detector and detector.isPlayerInRange) then return nil end
+  local ok, r = pcall(detector.isPlayerInRange, factory.CHAT_RANGE, user)
+  if not ok then return nil end
+  return r == true
+end
+
 -- AP 0.8.2a: sendMessage(text, { prefix, brackets, bracketsColor, range,
 -- player }) (checked in the jar; seen live: a prefix string as 2nd argument
 -- -> "map expected"); older APs: sendMessageToPlayer(text, user, prefix).
@@ -828,10 +840,10 @@ local function chatter()
       logChat(ev, a, "chatBox=" .. tostring(chatBox ~= nil), "detector=" .. tostring(detector ~= nil))
       if chatBox and not had then F.note = "Chat Box connected: $help in chat" end
     elseif ev == "chat" and chatBox and type(message) == "string" and message:sub(1, 1) == "$" then
-      -- (every command: where it was said tells whether it is for this base)
-      local pos = playerPos(user)
-      local ok, answer = decide(factory.chatCommand, F, user, message, pos)
-      say(user, ok and answer or ("Error: " .. tostring(answer)))
+      local pos = (message:match("^%$build") or message:match("^%$home")) and playerPos(user) or nil
+      local ok, answer = decide(factory.chatCommand, F, user, message, pos, saidHere(user))
+      -- (ok with no answer: not this base's command: silent)
+      if not ok then say(user, "Error: " .. tostring(answer)) elseif answer then say(user, answer) end
       persist()
       os.queueEvent("factory_redraw")
     end

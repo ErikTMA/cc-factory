@@ -197,28 +197,19 @@ local function facingOf(yaw)
   return ({ [0] = "south", "west", "north", "east" })[i]
 end
 
--- A Chat Box hears chat from the whole server, not just nearby (and the Player
--- Detector sees players anywhere): with a base in the overworld and one in
--- the Nether, both hear "$home miner". A base with its build spot set
--- answers only what is said in its own dimension (the Player Detector's,
--- recorded by $build) within CHAT_RANGE of its build spot; anything else is
--- another base's, and it stays silent (nil). Without the player's position
--- (no Player Detector) it can't tell, and answers.
-M.CHAT_RANGE = 256
-local function saidHere(F, pos)
-  local a = F.anchor
-  if not (a and pos) then return true end
-  if a.dim and pos.dim and a.dim ~= pos.dim then return false end
-  local b = F.buildSpot or { x = 0, y = 0, z = 0 }
-  local r = F.cfg.chatRange or M.CHAT_RANGE
-  return math.abs(pos.x - (a.wx + b.x)) <= r and math.abs(pos.z - (a.wz + b.z)) <= r
-end
-
-function M.chatCommand(F, user, text, pos)
+-- A Chat Box hears chat from the whole server, and this server's Player
+-- Detector sees players in any dimension (playerDetMultiDimensional): with a
+-- base in the overworld and one in the Nether, both hear "$home miner". Which
+-- base it was said at is asked of the world: `here` = the player is within
+-- CHAT_RANGE of this base's own Player Detector (isPlayerInRange: same
+-- dimension as the detector, then the distance; checked in AP 0.8.2a). Not
+-- here: another base's, silent (nil). here == nil (no detector): can't tell.
+M.CHAT_RANGE = 128
+function M.chatCommand(F, user, text, pos, here)
   local cmd, arg = tostring(text):match("^%$(%a+)%s*(%S*)")
   if not cmd then return nil end
+  if here == false then return nil end
   cmd = cmd:lower()
-  if not saidHere(F, pos) then return nil end
   if cmd == "help" then
     return "$build (stand on the build spot), $home [miner|forester] (head where the turtle goes, look the way it should face), $homes, $removehome <id>, $finds [spawner|loot|geode|portal|structure]"
   elseif cmd == "finds" then

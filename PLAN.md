@@ -113,6 +113,14 @@ over rednet. Friends-only server: base-ID pinning, no signing.
   `suspicious_dusted_gravel`. (Chipped's `suspicious_*` trapdoors/pumpkins
   and SecurityCraft's `suspicious_*_mine` are not brushable loot: the mines
   are why miners never dig `suspicious_` anything.)
+- Player Detector `isPlayerInRange(range, name)` (AP 0.8.2a,
+  `PlayerDetectorPeripheral` -> `CoordUtil.isInRange`): for a range other than
+  -1 the player must be in the detector's own level (dimension), then within
+  range of the detector block; the range is capped by `playerDetMaxRange`.
+  This server: `playerDetMaxRange = -1`, `playerDetMultiDimensional = true`
+  (`config/Advancedperipherals/peripherals.toml`), so `getPlayer` sees players
+  in every dimension: which base a `$` command was said at is asked with
+  `isPlayerInRange(CHAT_RANGE, name)` on that base's detector.
 - Player Detector `getPlayer(name)` (AP 0.8.2a, `LuaConverter` entity
   context) includes `dimension` ("minecraft:overworld", ...): `$build`
   records it; FINDS waypoints carry it as `dim:` (JourneyMap splits each pair

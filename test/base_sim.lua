@@ -231,6 +231,42 @@ do
   check(said[1] and said[1][2] == "Erik", "to the player who asked: " .. tostring(said[1] and said[1][2]))
 end
 
+print("scenario: two bases hear every chat line: this one answers only when its own Player")
+print("          Detector has the player near (isPlayerInRange); said at the other base: silent")
+do
+  local said, near, asked = {}, false, {}
+  local chat = { sendMessage = function(text, opts)
+    if type(opts) ~= "table" then error("bad argument #2 (map expected, got " .. type(opts) .. ")") end
+    said[#said + 1] = text
+    return true
+  end }
+  -- as AP 0.8.2a: isPlayerInRange(int range, String name); getPlayer for positions
+  local detector = {
+    isPlayerInRange = function(r, name)
+      if type(r) ~= "number" or type(name) ~= "string" then error("bad arguments") end
+      asked[#asked + 1] = r
+      return near
+    end,
+    getPlayer = function() return { x = 1, y = 70, z = 1, yaw = 0, dimension = "minecraft:the_nether" } end,
+  }
+  local oldFind = periph.find
+  periph.find = function(t)
+    if t == "chat_box" then return chat end
+    if t == "player_detector" or t == "playerDetector" then return detector end
+    return oldFind(t)
+  end
+  files["release"] = "aaa"; githubSha = "aaa"
+  local before
+  boot(400, function(step)
+    if step == 100 then queue[#queue + 1] = { "chat", "6a1e-uuid", "Erik", "homes", true } end
+    if step == 200 then before = #said; near = true; queue[#queue + 1] = { "chat", "6a1e-uuid", "Erik", "homes", true } end
+  end)
+  periph.find = oldFind
+  check(before == 0, "said at the other base: no answer (" .. tostring(before) .. ")")
+  check(#said == 1 and said[1]:find("homes"), "said here: answered: " .. tostring(said[1]))
+  check(asked[1] and asked[1] > 0, "asked with a real range (-1 would skip the dimension check): " .. tostring(asked[1]))
+end
+
 print("scenario: new files copied in while it runs: the updater restarts it (no download)")
 files["release"] = "aaa"
 githubSha = "bbb"

@@ -1527,8 +1527,8 @@ do
 end
 
 print("scenario: two bases, overworld and Nether, both with a Chat Box (every one hears every")
-print("          line): '$home miner' said in the Nether is the Nether base's; the overworld")
-print("          base stays silent and adds nothing, and the other way round")
+print("          line, and the Player Detector sees every dimension): a command is only for the")
+print("          base whose own detector has the player near (isPlayerInRange); the other is silent")
 do
   local function base()
     return factory.new({ build = { y = 64 }, homes = {}, fleet = {}, rules = {}, job = { lanes = 1, length = 16 },
@@ -1537,24 +1537,22 @@ do
   end
   local OW, NE = "minecraft:overworld", "minecraft:the_nether"
   local over, neth = base(), base()
-  factory.chatCommand(over, "alex", "$build", { x = 100, y = 70, z = 200, yaw = 0, dim = OW })
-  -- setting up the Nether base: the overworld one (built) leaves its $build alone
-  local b1 = factory.chatCommand(over, "alex", "$build", { x = 20, y = 40, z = 30, yaw = 0, dim = NE })
-  local b2 = factory.chatCommand(neth, "alex", "$build", { x = 20, y = 40, z = 30, yaw = 0, dim = NE })
-  check(b1 == nil and over.anchor.wx == 100 and over.anchor.dim == OW, "overworld base: not its $build, silent")
+  factory.chatCommand(over, "alex", "$build", { x = 100, y = 70, z = 200, yaw = 0, dim = OW }, true)
+  -- (the live case: $build in the Nether, near only the Nether base's detector)
+  local atNether = { x = 20, y = 40, z = 30, yaw = 0, dim = NE }
+  local b1 = factory.chatCommand(over, "alex", "$build", atNether, false)
+  local b2 = factory.chatCommand(neth, "alex", "$build", atNether, true)
+  check(b1 == nil and over.anchor.wx == 100 and over.anchor.dim == OW, "overworld base: not near its detector: silent, its build spot kept")
   check(b2 and b2:find("build spot set") and neth.anchor.dim == NE, "Nether base: build spot set")
-  -- $home miner in the Nether, close to where the overworld base is in numbers too
-  local r1 = factory.chatCommand(over, "alex", "$home miner", { x = 104, y = 40, z = 198, yaw = 180, dim = NE })
-  local r2 = factory.chatCommand(neth, "alex", "$home miner", { x = 24, y = 40, z = 28, yaw = 180, dim = NE })
-  check(r1 == nil and #over.homes == 0, "overworld base: not said in its dimension: silent, no home")
+  local home = { x = 24, y = 40, z = 28, yaw = 180, dim = NE }
+  check(factory.chatCommand(over, "alex", "$home miner", home, false) == nil and #over.homes == 0,
+    "overworld base: $home in the Nether: silent, no home")
+  local r2 = factory.chatCommand(neth, "alex", "$home miner", home, true)
   check(r2 and r2:find("home 1") and #neth.homes == 1 and neth.homes[1].x == 4, "Nether base: home 1 at its spot")
-  -- in the overworld, the other way round
-  local r3 = factory.chatCommand(neth, "alex", "$home miner", { x = 104, y = 70, z = 198, yaw = 180, dim = OW })
-  local r4 = factory.chatCommand(over, "alex", "$home miner", { x = 104, y = 70, z = 198, yaw = 180, dim = OW })
-  check(r3 == nil and #neth.homes == 1 and r4 and #over.homes == 1, "overworld: only the overworld base")
-  -- same dimension, far away (another base there): not this one's either
-  check(factory.chatCommand(over, "alex", "$homes", { x = 5000, y = 70, z = 200, yaw = 0, dim = OW }) == nil,
-    "4900 blocks off: another base's, silent")
+  check(factory.chatCommand(neth, "alex", "$homes", nil, false) == nil
+        and factory.chatCommand(over, "alex", "$homes", nil, true) == "no homes yet",
+    "$homes: only the base it was said at answers")
+  check(factory.chatCommand(over, "alex", "$homes", nil, nil) ~= nil, "no detector (can't tell): answers")
 end
 
 print("scenario: the monitor shows what is on the network; a queued build can be removed")
