@@ -1737,6 +1737,51 @@ do
   if placed then W.turtles[placed.id] = nil; W.set(ax + 1, ay, az, nil) end
 end
 
+print("scenario: the page switcher stays put: on a short last page, '<' tapped twice (the second")
+print("          tap lands where '<' was) never queues mining (live: '<' sat higher on the short")
+print("          page; back on page 1 that spot was an ORES row, and the tap mined it)")
+do
+  local oremap = baseEnv.require("oremap")
+  local keepMap, keepQueue, keepY = F.map, F.queue, F.cfg.build.y
+  F.map, F.queue, F.oreSummaryCache = oremap.new(), {}, nil
+  F.cfg.build.y = 70
+  local UIlib = assert(load(baseFiles["base.lua"], "base", "t", baseEnv))("--lib")
+  local UI = { F = F, buttons = {}, stock = {}, tab = "ORES" }
+  local mon = { getSize = function() return 57, 20 end, clear = function() end, setCursorPos = function() end,
+                setTextColor = function() end, setBackgroundColor = function() end, write = function() end }
+  local function find(label) for _, b in ipairs(UI.buttons) do if b.label == label then return b end end end
+  local function rows()
+    local n = 0
+    for _, b in ipairs(UI.buttons) do if b.label:find("^mine ") then n = n + 1 end end
+    return n
+  end
+  -- one kind first, to learn how many rows a page holds; then a page and 2 more
+  oremap.scan(F.map, { x = 1, y = -21, z = 3 }, 0, { { x = 1, y = -21, z = 3, name = "mod:ore00_ore", ore = true } })
+  UIlib.draw(UI, mon)
+  local headerRow = find("mine ore00") and find("mine ore00").y
+  local per = 20 - 2 - (headerRow or 6)
+  local ores = {}
+  for i = 1, per + 2 do
+    for k = 1, per + 4 - i do ores[#ores + 1] = { x = i, y = -30 - k, z = 9, name = ("mod:ore%02d_ore"):format(i), ore = true } end
+  end
+  oremap.scan(F.map, { x = 20, y = -40, z = 9 }, 60, ores)
+  F.oreSummaryCache = nil
+  UIlib.draw(UI, mon)
+  local nextB = find(">")
+  check(nextB and nextB.y == 19 and rows() == per, ("page 1 full (%d rows), the pager above the note: row %s"):format(rows(), tostring(nextB and nextB.y)))
+  UIlib.touch(UI, nextB.x1, nextB.y)
+  UIlib.draw(UI, mon)
+  local prevB = find("<")
+  check(UI.orePage == 2 and rows() <= 3 and prevB and prevB.y == nextB.y, "page 2: short, '<' on the same row as '>' was")
+  local before = #F.queue
+  UIlib.touch(UI, prevB.x1, prevB.y) -- back
+  UIlib.draw(UI, mon)
+  UIlib.touch(UI, prevB.x1, prevB.y) -- (the same spot again: a double tap)
+  UIlib.draw(UI, mon)
+  check(#F.queue == before, ("'<' twice: nothing queued (%d job%s)"):format(#F.queue - before, #F.queue - before == 1 and "" or "s"))
+  F.map, F.queue, F.cfg.build.y, F.oreSummaryCache = keepMap, keepQueue, keepY, nil
+end
+
 print("scenario: QUEUE tab: every waiting job with why it waits, an X to cancel each (its held ores")
 print("          freed), CANCEL ALL; the jobs out with their turtle (live: no way to see the queue)")
 do

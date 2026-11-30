@@ -34,6 +34,24 @@ local function button(UI, out, x, y, w, label, on, action)
   UI.buttons[#UI.buttons + 1] = { x1 = x, x2 = x + w - 1, y = y, label = label, action = action }
 end
 
+-- A list longer than the screen, a page at a time: items `first`..`last` of
+-- `n` fit from `row` down to the pager, which is always on the row above the
+-- note (h - 1), the same place on every page (live: on a shorter last page
+-- "<" moved up, and the tap meant for it hit an ORES row: mining queued).
+-- `reserve`: rows kept free under the list (QUEUE's OUT section).
+local function pager(UI, out, key, n, row, h, reserve)
+  local per = math.max(1, h - 2 - row - (reserve or 0))
+  local pages = math.max(1, math.ceil(n / per))
+  UI[key] = math.max(1, math.min(UI[key] or 1, pages))
+  if pages > 1 then
+    put(out, 1, h - 1, ("page %d/%d"):format(UI[key], pages), colors.lightGray)
+    button(UI, out, 13, h - 1, 3, "<", false, function() UI[key] = UI[key] - 1 end)
+    button(UI, out, 17, h - 1, 3, ">", false, function() UI[key] = UI[key] + 1 end)
+  end
+  local first = (UI[key] - 1) * per + 1
+  return first, math.min(n, first + per - 1)
+end
+
 local STATE_COLOR = { idle = colors.lightGray, done = colors.lightGray, resting = colors.lightGray,
                       assigned = colors.yellow, unloading = colors.cyan, new = colors.magenta }
 
@@ -249,11 +267,8 @@ local function drawOres(UI, out, w, row, h)
   put(out, 1, row, ("%-18s %6s %6s  %-11s  tap a row to mine it"):format("ore", "known", "in job", "Y"):sub(1, w),
     colors.lightGray)
   row = row + 1
-  local per = math.max(1, h - row - 2)
-  local pages = math.ceil(#list / per)
-  UI.orePage = math.max(1, math.min(UI.orePage or 1, pages))
-  local first = (UI.orePage - 1) * per + 1
-  for i = first, math.min(#list, first + per - 1) do
+  local first, last = pager(UI, out, "orePage", #list, row, h)
+  for i = first, last do
     local e = list[i]
     local free = e.count - e.held
     put(out, 1, row, ("%-18s %6d %6s  %4d..%-5d"):format(e.kind:sub(1, 18), e.count,
@@ -264,12 +279,6 @@ local function drawOres(UI, out, w, row, h)
       UI.buttons[#UI.buttons + 1] = { x1 = 1, x2 = w, y = row, label = "mine " .. e.kind,
                                       action = function() factory.mineOre(F, e.kind) end }
     end
-    row = row + 1
-  end
-  if pages > 1 then
-    put(out, 1, row, ("page %d/%d"):format(UI.orePage, pages), colors.lightGray)
-    button(UI, out, 13, row, 3, "<", false, function() UI.orePage = UI.orePage - 1 end)
-    button(UI, out, 17, row, 3, ">", false, function() UI.orePage = UI.orePage + 1 end)
     row = row + 1
   end
   return row + 1
@@ -325,11 +334,8 @@ local function drawFinds(UI, out, w, row, h)
   end
   put(out, 1, row, ("%-31s %3s %5s %4s %5s %4s"):format("what", "n", "x", "y", "z", "dist"):sub(1, w), colors.lightGray)
   row = row + 1
-  local per = math.max(1, h - row - 2)
-  local pages = math.ceil(#list / per)
-  UI.findPage = math.max(1, math.min(UI.findPage or 1, pages))
-  local first = (UI.findPage - 1) * per + 1
-  for i = first, math.min(#list, first + per - 1) do
+  local first, last = pager(UI, out, "findPage", #list, row, h)
+  for i = first, last do
     local f = list[i]
     local what = f.label .. (f.detail and (": " .. f.detail) or "")
     put(out, 1, row, ("%-31s %3d %5s %4d %5s %4d"):format(what:sub(1, 31), math.min(f.n, 999), tostring(f.wx or "?"),
@@ -341,12 +347,6 @@ local function drawFinds(UI, out, w, row, h)
         elseif not (UI.sayNear and UI.sayNear(wp)) then F.note = "No Chat Box at the base: " .. wp
         else F.note = "In chat: " .. wp end
       end }
-    row = row + 1
-  end
-  if pages > 1 then
-    put(out, 1, row, ("page %d/%d"):format(UI.findPage, pages), colors.lightGray)
-    button(UI, out, 13, row, 3, "<", false, function() UI.findPage = UI.findPage - 1 end)
-    button(UI, out, 17, row, 3, ">", false, function() UI.findPage = UI.findPage + 1 end)
     row = row + 1
   end
   return row + 1
@@ -365,23 +365,14 @@ local function drawQueue(UI, out, w, row, h)
     if t.job and t.state ~= "idle" and t.state ~= "done" then out_[#out_ + 1] = { id = id, t = t } end
   end
   table.sort(out_, function(a, b) return (a.t.job.id or 0) < (b.t.job.id or 0) end)
-  local per = math.max(1, h - row - #out_ - 5)
-  local pages = math.max(1, math.ceil(#F.queue / per))
-  UI.queuePage = math.max(1, math.min(UI.queuePage or 1, pages))
-  local first = (UI.queuePage - 1) * per + 1
-  for i = first, math.min(#F.queue, first + per - 1) do
+  local first, last = pager(UI, out, "queuePage", #F.queue, row, h, #out_ + 2)
+  for i = first, last do
     local j = F.queue[i]
     local text = ("#%d %s%s  %s"):format(j.id, factory.jobText(j), j.auto and " (AUTO)" or "", factory.jobWaiting(F, j))
     put(out, 1, row, text:sub(1, w - 4), colors.white)
     local id = j.id
     button(UI, out, w - 2, row, 3, "X", false, function() factory.cancelJob(F, id) end)
     UI.buttons[#UI.buttons].label = "cancel " .. id
-    row = row + 1
-  end
-  if pages > 1 then
-    put(out, 1, row, ("page %d/%d"):format(UI.queuePage, pages), colors.lightGray)
-    button(UI, out, 13, row, 3, "<", false, function() UI.queuePage = UI.queuePage - 1 end)
-    button(UI, out, 17, row, 3, ">", false, function() UI.queuePage = UI.queuePage + 1 end)
     row = row + 1
   end
   row = row + 1
