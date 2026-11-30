@@ -565,7 +565,8 @@ local talk -- defined in the base link section below
 local TOOL_TYPE = { [C.READER_ITEM] = "block_reader" }
 
 -- final: the job's last unload: the tools it brought go back too
-local function unload(final)
+local unload
+function unload(final, depth)
   if final then link.holdTools(nil) end
   turnTo((S.homeHeading + 2) % 4) -- chest is behind the start position
   -- never empty the inventory anywhere but into the home chest
@@ -573,7 +574,18 @@ local function unload(final)
   if not (ok and b.name:find("chest")) then
     error("No chest behind me: I'm not where I think home is. Not unloading.", 0)
   end
-  link.claimChest() -- (once, while it has something to mark the chest with)
+  -- which chest this is, asked of the base (the marker trick): homes side by
+  -- side look alike, and one block off it would unload into, and take fuel
+  -- from, another home's chest (live: miner-17). Not its home's: it learns
+  -- where it is, goes to its own and unloads there.
+  local _, off = link.claimChest(true)
+  if off and (depth or 0) < 2 then
+    log(("This is home %d,%d,%d from mine, not mine: going home"):format(off.x, off.y, off.z))
+    S.pos = { x = off.x, y = off.y, z = off.z }
+    save()
+    if not goTo(HOME) then error("Cannot reach home (" .. nav.surroundings() .. ")", 0) end
+    return unload(final, (depth or 0) + 1)
+  end
   -- drop everything but the kept items and one stack of fuel; if the chest is
   -- full, wait here (going back out full would just bring us straight back)
   local waited = 0
@@ -1133,6 +1145,21 @@ elseif args[1] == "serve" then
   if S and S.done then reportDone() end
   if not link.hasModem() then
     error("serve needs a wireless modem in the turtle's inventory", 0)
+  end
+  -- once, at home between jobs: is this its home? (see unload: homes side by
+  -- side look alike; live, miner-17 sat one block off asking for fuel that
+  -- went into its own home's chest, again and again)
+  if not S or S.done then
+    S = S or { pos = { x = 0, y = 0, z = 0 }, heading = home.heading, homeHeading = home.heading, dy = 0,
+               lane = 0, lanes = 0, progress = 0, length = 0, mined = 0, done = true }
+    local off
+    atChest(function() local _, o = link.claimChest(true); off = o end)
+    if off then
+      log(("This is home %d,%d,%d from mine, not mine: going home"):format(off.x, off.y, off.z))
+      S.pos, S.done = { x = off.x, y = off.y, z = off.z }, true
+      save()
+      if goTo(HOME) then turnTo(S.homeHeading) else log("Couldn't get to my home from here") end
+    end
   end
   log("Waiting for jobs from the base...")
   local lastAsk

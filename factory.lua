@@ -2203,11 +2203,21 @@ function M.handle(F, from, msg)
       markStart(F, from)
     else
       local found = markFind(F, from, msg.marker)
-      if found then
+      local home, other
+      for _, h in ipairs(F.homes) do if h.owner == from then home = h end end
+      for _, h in ipairs(F.homes) do if found and h.chest == found and h ~= home then other = h end end
+      if found and home and other then
+        -- the chest of ANOTHER home: it stands there, not at its own (live:
+        -- the Nether homes side by side, one block apart, all alike; miner-17
+        -- one off took its fuel from the wrong chest, two miners claimed one
+        -- chest). Where it is, from its own home: the turtle corrects its
+        -- position and goes home. (Homes are in one frame, the world's axes.)
+        reply = { type = "elsewhere", chest = found,
+                  offset = { x = other.x - home.x, y = other.y - home.y, z = other.z - home.z } }
+        F.note = ("%s is at home %d's spot, not its own (%d): sent home"):format(label(F, from), other.id, home.id)
+      elseif found then
         -- the chest belongs to its home (one turtle, one home, one chest);
         -- the turtle's own record only for one without a home
-        local home
-        for _, h in ipairs(F.homes) do if h.owner == from then home = h end end
         if home then home.chest = found else t.chest = found end
         F.note = ("%s's home chest: %s"):format(label(F, from), found)
         reply = { type = "marked", chest = found }

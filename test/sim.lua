@@ -1037,6 +1037,59 @@ do
   check((B.totals.netherite_scrap or 0) == 2, "counted as netherite_scrap: " .. tostring(B.totals.netherite_scrap))
 end
 
+print("scenario: homes side by side look alike (live: Nether, miner-17 one block off asked for fuel")
+print("          that went into its own home's chest): at start it marks the chest it faces, the base")
+print("          says it is the next home's, it walks to its own, mines and unloads into its own chest")
+do
+  local W = newWorld(25, 0, { span = 40, ymin = -30, ymax = 6 })
+  W.addHome(1, 0, 0) -- the next home: open cell, its chest behind (1,0,1)
+  W.chests = W.chests or {}
+  local B, fleet = runFleet(W, { { x = 1, z = 0, h = 0 } }, function(Base, B)
+    -- (the base's home chests by network name, the turtle's drops land in them)
+    B.deps.storage.inputs = function() return { "chest_0,1", "chest_1,1" } end
+    B.deps.storage.slots = function(name)
+      local out = {}
+      for item, n in pairs(W.chests[name:sub(7)] or {}) do if n > 0 then out[#out + 1] = { name = item, count = n } end end
+      return out
+    end
+    -- (as the base: a home chest emptied into storage; what came from which)
+    W.stored = {}
+    B.deps.storage.store = function(name)
+      local c, n = W.chests[name:sub(7)] or {}, 0
+      W.stored[name] = W.stored[name] or {}
+      for item, k in pairs(c) do
+        if k > 0 then W.stored[name][item] = (W.stored[name][item] or 0) + k; W.chest[item] = (W.chest[item] or 0) - k; n = n + k end
+        c[item] = 0
+      end
+      return n
+    end
+    table.insert(B.homes, { id = 1, x = 0, y = 0, z = 0, facing = "north", role = "miner", source = "cfg", owner = 101,
+                            chest = "chest_0,1" })
+    table.insert(B.homes, { id = 2, x = 1, y = 0, z = 0, facing = "north", role = "miner", source = "cfg", owner = 999,
+                            chest = "chest_1,1" })
+    B.cfg.job = { lanes = 1, length = 16 }
+    Base.selectOre(B, "iron"); Base.toggleOnly(B); B.sel.y = -10; B.sel.qty = 7 -- all ores
+    Base.start(B)
+  end)
+  local f = fleet[1]
+  check(not f.err, "ran without error: " .. tostring(f.err))
+  check(f.T.x == 0 and f.T.y == 0 and f.T.z == 0, ("ends at its own home (0,0,0), not the one it started at: %d,%d,%d"):format(f.T.x, f.T.y, f.T.z))
+  local own, other = 0, 0
+  for _, src in ipairs({ W.chests["0,1"] or {}, (W.stored or {})["chest_0,1"] or {} }) do
+    for item, n in pairs(src) do if item ~= "minecraft:coal" then own = own + n end end
+  end
+  for _, src in ipairs({ W.chests["1,1"] or {}, (W.stored or {})["chest_1,1"] or {} }) do
+    for item, n in pairs(src) do if item ~= "minecraft:coal" then other = other + n end end
+  end
+  check(own > 0 and other == 0, ("the haul is in its own chest (%d), none in the next home's (%d)"):format(own, other))
+  if own == 0 then
+    local d = {}
+    for k, c in pairs(W.chests) do for item, n in pairs(c) do d[#d + 1] = k .. ":" .. item .. "=" .. n end end
+    local st = load("return " .. (f.files["oreminer.state"] or "nil"))()
+    print("    chests: " .. table.concat(d, " ") .. " | mined " .. tostring(st and st.mined) .. " | totals " .. tostring(B.totals.iron))
+  end
+end
+
 print("scenario: a job above its home (coal's old Y 96 from a base at 77): it mines below home")
 print("          instead (16 down at least), never up through the base")
 do

@@ -322,9 +322,15 @@ end
 -- Once: tell the base which of its network chests is this home's, so it knows
 -- where to put the supplies. It watches its chests while one item is dropped
 -- in, and sees where it landed (the base empties that item again).
-function L.claimChest()
+-- `check`: again, though it has a chest: is the chest in front its home's?
+-- (Homes side by side look alike: one block off, a turtle is at another
+-- home.) Returns true (its chest), or false and, when the base knows the
+-- chest as another home's, that home's offset from its own (it stands
+-- there). false alone: couldn't tell (nothing to drop, another turtle
+-- marking at the same time): later.
+function L.claimChest(check)
   local cfg = L.config()
-  if cfg.chest then return true end
+  if cfg.chest and not check then return true end
   local slot
   for i = 1, 16 do
     local d = turtle.getItemDetail(i)
@@ -338,6 +344,7 @@ function L.claimChest()
   turtle.drop(1)
   turtle.select(1)
   local r2 = L.talk("mark2", { marker = marker }, false)
+  if r2 and r2.type == "elsewhere" and type(r2.offset) == "table" then return false, r2.offset end
   if r2 and r2.type == "marked" and r2.chest then
     cfg = L.config()
     cfg.chest = r2.chest

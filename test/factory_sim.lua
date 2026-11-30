@@ -2234,6 +2234,22 @@ do
   check(rm.type == "marked" and F.homes[#F.homes].chest == "minecraft:chest_93" and F.turtles[96].chest == nil,
     "claimed: the chest is on its home, not on the turtle: " .. tostring(rm.type) .. " " .. tostring(F.homes[#F.homes].chest))
   table.remove(F.homes); F.turtles[96] = nil; factory.serviceChests(F)
+  -- (live: Nether homes side by side, all alike) a miner one block off marks
+  -- the chest of the home NEXT to its own: not claimed; it is told where it is
+  local ca, cb = newInv("minecraft:chest_91", 850, 0, 800), newInv("minecraft:chest_92", 851, 0, 800)
+  F.turtles[94] = { id = 94, role = "miner", seen = W.clock }
+  table.insert(F.homes, { id = 994, x = 850, y = 1, z = 799, facing = "west", role = "miner", source = "chat", owner = 94,
+                          chest = "minecraft:chest_91" })
+  table.insert(F.homes, { id = 995, x = 850, y = 1, z = 798, facing = "west", role = "miner", source = "chat", owner = 93,
+                          chest = "minecraft:chest_92" })
+  factory.handle(F, 94, { type = "status", state = "mark1", role = "miner", label = "m-94" })
+  cb.insert("minecraft:cobblestone", 1)
+  local re = factory.handle(F, 94, { type = "status", state = "mark2", role = "miner", label = "m-94", marker = "minecraft:cobblestone" })
+  check(re.type == "elsewhere" and re.offset and re.offset.x == 0 and re.offset.y == 0 and re.offset.z == -1,
+    "at the next home's chest: 'elsewhere', that home 0,0,-1 from its own: " .. tostring(re.type))
+  check(F.homes[#F.homes - 1].chest == "minecraft:chest_91" and F.homes[#F.homes].chest == "minecraft:chest_92",
+    "neither home's chest changed hands")
+  table.remove(F.homes); table.remove(F.homes); F.turtles[94] = nil; factory.serviceChests(F)
   -- a turtle whose chest the base doesn't know: it is told so (and claims it)
   F.turtles[97] = { id = 97, role = "miner", seen = W.clock }
   check(ask(97, { fuel = 16 }).type == "nochest", "no chest known: nochest")
