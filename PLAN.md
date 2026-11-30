@@ -113,6 +113,15 @@ over rednet. Friends-only server: base-ID pinning, no signing.
   `suspicious_dusted_gravel`. (Chipped's `suspicious_*` trapdoors/pumpkins
   and SecurityCraft's `suspicious_*_mine` are not brushable loot: the mines
   are why miners never dig `suspicious_` anything.)
+- Lootr 1.11.38 (jar + server config): a turtle can't loot a Lootr chest.
+  `ILootrWorldlyContainer` gives automation no slots on any face and refuses
+  take/place; `unpackLootTable` is a no-op (loot is per player, in Lootr's
+  saved data, filled when a player opens it). `HandleBreak` cancels breaks by
+  fake players (`enable_fake_player_break = false`) and unsneaking ones, so
+  neither digging nor a Cardboard Box takes one. Its block entity NBT on the
+  server has `LootrId` and `LootrHasBeenOpened` (by anyone); `LootrOpeners`
+  (player UUIDs) is only written when saving on the client side: who opened
+  a chest can't be read by the base.
 - A turtle item's name says its upgrades (CC 1.120.2 en_us
   `block.computercraft.turtle_advanced.upgraded_twice` = "Advanced %s %s
   Turtle"; adjectives `upgrade.minecraft.diamond_pickaxe.adjective` "Mining",

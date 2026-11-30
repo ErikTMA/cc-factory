@@ -1682,7 +1682,11 @@ function M.findDetail(f)
   table.sort(mobs)
   if #mobs > 0 then parts[#parts + 1] = table.concat(mobs, ", ") end
   if f.structure then parts[#parts + 1] = f.structure end
-  if (f.unopened or 0) > 0 then parts[#parts + 1] = f.unopened .. " unopened" end
+  -- Lootr: "never opened" by anyone (LootrHasBeenOpened, when it was read):
+  -- every player's loot is still in it. Who opened one is not readable on
+  -- the server (LootrOpeners is only written for clients; Lootr 1.11.38,
+  -- PLAN.md): an opened one may still hold yours, so it says nothing.
+  if (f.unopened or 0) > 0 then parts[#parts + 1] = f.unopened .. " never opened" end
   if (f.unknown or 0) > 0 then parts[#parts + 1] = f.unknown .. " not inspected" end
   return #parts > 0 and table.concat(parts, "; ") or nil
 end

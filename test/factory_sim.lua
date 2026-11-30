@@ -2697,7 +2697,7 @@ do
   local sp = byKind.spawner
   check(sp and sp.detail and sp.detail:find("zombie") and sp.detail:find("simple dungeon"),
     "FINDS: the spawner's mob, and the structure from the chest beside it: " .. tostring(sp and sp.detail))
-  check(byKind.loot and byKind.loot.detail:find("1 unopened"), "the chest: unopened: " .. tostring(byKind.loot and byKind.loot.detail))
+  check(byKind.loot and byKind.loot.detail:find("1 never opened"), "the chest: never opened (by anyone): " .. tostring(byKind.loot and byKind.loot.detail))
   check(factory.findWaypoint(F, sp):find('name:"spawner zombie 1"'), "the waypoint names the mob: " .. factory.findWaypoint(F, sp))
   local unknown = 0
   for _, f in ipairs(factory.finds(F)) do unknown = unknown + (f.unknown or 0) end
