@@ -38,7 +38,7 @@ local STATE_COLOR = { idle = colors.lightGray, done = colors.lightGray, resting 
                       assigned = colors.yellow, unloading = colors.cyan, new = colors.magenta }
 
 -- GATHERING has a sub-tab per way of getting raw materials (farming next)
-local TABS = { "TURTLES", "GATHERING", "ORES", "FINDS", "FACTORY" }
+local TABS = { "TURTLES", "GATHERING", "ORES", "FINDS", "QUEUE", "FACTORY" }
 local GATHERING = { "MINING", "FORESTRY" }
 
 local function drawTurtles(UI, out, w, row)
@@ -352,6 +352,49 @@ local function drawFinds(UI, out, w, row, h)
   return row + 1
 end
 
+-- QUEUE: every job waiting (what, why it waits, X to cancel it) and every
+-- job out with a turtle (stop one on TURTLES).
+local function drawQueue(UI, out, w, row, h)
+  local F = UI.F
+  put(out, 1, row, ("QUEUE  %d waiting"):format(#F.queue), colors.yellow)
+  if #F.queue > 0 then button(UI, out, w - 11, row, 12, "CANCEL ALL", false, function() factory.cancelAllJobs(F) end) end
+  row = row + 1
+  if #F.queue == 0 then put(out, 1, row, "Nothing waiting.", colors.lightGray); row = row + 1 end
+  local out_ = {}
+  for id, t in pairs(F.turtles) do
+    if t.job and t.state ~= "idle" and t.state ~= "done" then out_[#out_ + 1] = { id = id, t = t } end
+  end
+  table.sort(out_, function(a, b) return (a.t.job.id or 0) < (b.t.job.id or 0) end)
+  local per = math.max(1, h - row - #out_ - 5)
+  local pages = math.max(1, math.ceil(#F.queue / per))
+  UI.queuePage = math.max(1, math.min(UI.queuePage or 1, pages))
+  local first = (UI.queuePage - 1) * per + 1
+  for i = first, math.min(#F.queue, first + per - 1) do
+    local j = F.queue[i]
+    local text = ("#%d %s%s  %s"):format(j.id, factory.jobText(j), j.auto and " (AUTO)" or "", factory.jobWaiting(F, j))
+    put(out, 1, row, text:sub(1, w - 4), colors.white)
+    local id = j.id
+    button(UI, out, w - 2, row, 3, "X", false, function() factory.cancelJob(F, id) end)
+    UI.buttons[#UI.buttons].label = "cancel " .. id
+    row = row + 1
+  end
+  if pages > 1 then
+    put(out, 1, row, ("page %d/%d"):format(UI.queuePage, pages), colors.lightGray)
+    button(UI, out, 13, row, 3, "<", false, function() UI.queuePage = UI.queuePage - 1 end)
+    button(UI, out, 17, row, 3, ">", false, function() UI.queuePage = UI.queuePage + 1 end)
+    row = row + 1
+  end
+  row = row + 1
+  put(out, 1, row, ("OUT  %d job%s with a turtle (stop one on TURTLES)"):format(#out_, #out_ == 1 and "" or "s"), colors.yellow)
+  row = row + 1
+  for _, o in ipairs(out_) do
+    put(out, 1, row, ("#%s %s  %s, %s"):format(tostring(o.t.job.id), factory.jobText(o.t.job), o.t.label or ("#" .. o.id),
+      o.t.state):sub(1, w), colors.lightGray)
+    row = row + 1
+  end
+  return row + 1
+end
+
 local function drawFactory(UI, out, w, row)
   local F = UI.F
   local stock = UI.stock or {}
@@ -497,6 +540,7 @@ function M.draw(UI, out)
   elseif UI.tab == "GATHERING" then row = drawGathering(UI, out, w, row)
   elseif UI.tab == "ORES" then row = drawOres(UI, out, w, row, h)
   elseif UI.tab == "FINDS" then row = drawFinds(UI, out, w, row, h)
+  elseif UI.tab == "QUEUE" then row = drawQueue(UI, out, w, row, h)
   else row = drawFactory(UI, out, w, row) end
   put(out, 1, h, UI.F.note:sub(1, w), colors.orange)
 end

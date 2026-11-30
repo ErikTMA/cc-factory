@@ -1737,6 +1737,61 @@ do
   if placed then W.turtles[placed.id] = nil; W.set(ax + 1, ay, az, nil) end
 end
 
+print("scenario: QUEUE tab: every waiting job with why it waits, an X to cancel each (its held ores")
+print("          freed), CANCEL ALL; the jobs out with their turtle (live: no way to see the queue)")
+do
+  local oremap = baseEnv.require("oremap")
+  local keepQueue, keepMap, keepTurtles, keepAuto = F.queue, F.map, F.turtles, F.mineAuto
+  F.map, F.queue, F.turtles = oremap.new(), {}, {}
+  F.turtles[400] = { id = 400, role = "miner", state = "assigned", label = "m-400",
+                     job = { id = 901, only = "iron", lanes = 1, length = 16, y = 20 } }
+  local insp = { inspect = { { x = 1, y = 1, z = 1, name = "minecraft:spawner" } }, tools = { "advancedperipherals:block_reader" },
+                 lanes = 0, length = 0, id = 910 }
+  F.queue[1] = insp
+  local quartz = factory.queueJob(F, { only = "quartz", quantity = 30, y = 55, lanes = 3, length = 64 })
+  F.map.held["5,5,5"] = quartz.id
+  F.mineAuto = { on = true }
+  local auto = factory.queueJob(F, { y = 13, lanes = 4, length = 64, sector = 0, along = 0, area = 0, auto = "mine" })
+  local UIlib = assert(load(baseFiles["base.lua"], "base", "t", baseEnv))("--lib")
+  local UI = { F = F, buttons = {}, stock = {}, tab = "QUEUE" }
+  local screen = {}
+  local mon = { getSize = function() return 57, 30 end, clear = function() end,
+                setCursorPos = function(_, y) screen.y = y end, setTextColor = function() end,
+                setBackgroundColor = function() end,
+                write = function(t) screen[screen.y] = (screen[screen.y] or "") .. t end }
+  local function draw()
+    UI.buttons, screen = {}, {}
+    local ok, err = pcall(UIlib.draw, UI, mon)
+    local text = ""
+    for i = 1, 30 do text = text .. (screen[i] or "") .. "\n" end
+    if os.getenv("DUMP") then print(text) end
+    local b = {}
+    for _, bb in ipairs(UI.buttons) do b[bb.label] = bb end
+    return ok, err, text, b
+  end
+  local ok, err, text, b = draw()
+  check(ok, "QUEUE tab draws (" .. tostring(err) .. ")")
+  check(text:find("QUEUE  3 waiting") and text:find("#910 inspect 1 block") and text:find("no block reader"),
+    "the inspect job, and why it waits")
+  check(text:find("#" .. quartz.id .. " 30x quartz") and text:find("no free miner"), "the quartz job: no free miner")
+  check(text:find("%(AUTO%)") and text:find("#901") and text:find("m%-400"), "the AUTO job marked; the job out with its turtle")
+  check(b["cancel " .. quartz.id] and b["CANCEL ALL"], "an X per job, and CANCEL ALL")
+  UIlib.touch(UI, b["cancel " .. quartz.id].x1, b["cancel " .. quartz.id].y)
+  check(#F.queue == 2 and F.map.held["5,5,5"] == nil, "X: the quartz job is gone, the ores it held are free")
+  factory.cancelJob(F, auto.id)
+  check(F.note:find("AUTO is on"), "an AUTO job: says AUTO queues the next: " .. F.note)
+  ok, err, text, b = draw()
+  UIlib.touch(UI, b["CANCEL ALL"].x1, b["CANCEL ALL"].y)
+  check(#F.queue == 0, "CANCEL ALL: nothing waiting")
+  -- CANCEL last job (GATHERING) goes the same way
+  local q2 = factory.queueJob(F, { only = "iron", quantity = 5, y = 20, lanes = 1, length = 16 })
+  F.map.held["6,6,6"] = q2.id
+  F.selected = nil
+  factory.stop(F)
+  check(#F.queue == 0 and F.map.held["6,6,6"] == nil, "CANCEL last job: gone, its ores free too")
+  F.queue, F.map, F.turtles, F.mineAuto = keepQueue, keepMap, keepTurtles, keepAuto
+end
+
 print("scenario: a built turtle that never reports in is built again (it holds its home and counts")
 print("          for the fleet only that long)")
 do

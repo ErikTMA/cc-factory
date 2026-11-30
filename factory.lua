@@ -644,12 +644,34 @@ function M.stop(F)
       F.note = "Stop for " .. label(F, t.id) .. ": delivered next time it is home"
     end
   elseif #F.queue > 0 then
-    local j = table.remove(F.queue)
-    if j.rule then F.ruleJobs[j.rule] = nil end
-    F.note = ("Cancelled queued #%d: %s"):format(j.id, M.jobText(j))
+    M.cancelJob(F, F.queue[#F.queue].id)
   else
     F.note = "Select a turtle to stop it"
   end
+end
+
+-- QUEUE tab: cancel a waiting job by id. Its stock rule may queue again, the
+-- ores it held are free for other jobs; an AUTO job is replaced by the next
+-- while AUTO is on (said so).
+function M.cancelJob(F, id)
+  for i, j in ipairs(F.queue) do
+    if j.id == id then
+      table.remove(F.queue, i)
+      if j.rule then F.ruleJobs[j.rule] = nil end
+      oremap.release(F.map, j.id)
+      F.mapDirty = true
+      local auto = (j.auto == "mine" and F.mineAuto and F.mineAuto.on) or (j.auto == "scout" and F.scoutAuto and F.scoutAuto.on)
+      F.note = ("Cancelled queued #%d: %s%s"):format(j.id, M.jobText(j), auto and " (AUTO is on: it queues the next)" or "")
+      return true
+    end
+  end
+  F.note = ("#%d is not waiting any more"):format(id)
+  return false
+end
+function M.cancelAllJobs(F)
+  local n = #F.queue
+  for i = n, 1, -1 do M.cancelJob(F, F.queue[i].id) end
+  F.note = ("Cancelled %d queued job%s"):format(n, n == 1 and "" or "s")
 end
 
 -- [kind] = { turtles = busy on it, mined = finished + in progress, queued = n }:
@@ -1861,25 +1883,29 @@ end
 -- A queued INSPECT / COLLECT job and why it hasn't gone out yet (live: "Nothing
 -- left to inspect" while all 15 were in a queued job no miner could take: no
 -- block reader anywhere, every miner on AUTO MINE). nil: none queued.
+-- Why a waiting job hasn't gone out: what it needs that isn't there (an
+-- inspect job's block reader), else no free miner, else its place in line.
+function M.jobWaiting(F, j)
+  if j.inspect and not j.collect then
+    local haveReader = readerInStorage(F)
+    for id in pairs(F.turtles) do if M.hasAccessory(F, id, "READER") then haveReader = true end end
+    if not haveReader then
+      return (F.toolWants or {})[C.READER_ITEM] and "no block reader yet: the base crafts one (FACTORY: raw needed)"
+             or "no block reader in storage"
+    end
+  end
+  local free = 0
+  for id, t in pairs(F.turtles) do
+    if (t.role or "miner") == "miner" and (t.state == "idle" or t.state == "done") and homeOf(F, id) then free = free + 1 end
+  end
+  if free == 0 then return ("no free miner (Auto share %d%%)"):format(F.autoShare or 100) end
+  local pos = 0
+  for i, q in ipairs(F.queue) do if q == j then pos = i end end
+  return pos <= 1 and "next free miner takes it" or ("#%d in line"):format(pos)
+end
 function M.inspectWaiting(F)
   for _, j in ipairs(F.queue) do
-    if j.inspect then
-      local why
-      local reader = not j.collect and C.READER_ITEM
-      local haveReader = readerInStorage(F)
-      for id in pairs(F.turtles) do if M.hasAccessory(F, id, "READER") then haveReader = true end end
-      if reader and not haveReader then
-        why = (F.toolWants or {})[reader] and "no block reader yet: the base crafts one (FACTORY: raw needed)"
-              or "no block reader in storage"
-      else
-        local free = 0
-        for id, t in pairs(F.turtles) do
-          if (t.role or "miner") == "miner" and (t.state == "idle" or t.state == "done") and homeOf(F, id) then free = free + 1 end
-        end
-        why = free == 0 and ("no free miner (Auto share %d%%)"):format(F.autoShare or 100) or "next free miner takes it"
-      end
-      return j, why
-    end
+    if j.inspect then return j, M.jobWaiting(F, j) end
   end
 end
 
