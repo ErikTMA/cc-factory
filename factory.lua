@@ -555,6 +555,42 @@ local function autoArea(F, mine)
     end
   end
 end
+-- The share, kept (live: lowered after AUTO was on, nothing changed: the
+-- miners out went on and on, and a waiting auto job still went out). Over
+-- the share: the waiting auto job goes first, then the newest auto miners
+-- are told to stop at their next stop home (the lanes they finished are
+-- kept: AUTO goes on from there later). AUTO off: its waiting job goes; the
+-- ones out finish theirs.
+local function keepShare(F, kind, on)
+  local cap = on and M.autoCap(F) or 0
+  local waiting, out = {}, {}
+  for _, j in ipairs(F.queue) do if j.auto == kind then waiting[#waiting + 1] = j end end
+  for id, t in pairs(F.turtles) do
+    if t.job and t.job.auto == kind and t.state ~= "idle" and t.state ~= "done" and not F.stopFor[id] then
+      out[#out + 1] = { id = id, job = t.job.id or 0 }
+    end
+  end
+  local dropped = 0
+  while #waiting > 0 and (not on or #waiting + #out > cap) do
+    local j = table.remove(waiting)
+    for i, q in ipairs(F.queue) do if q == j then table.remove(F.queue, i); break end end
+    oremap.release(F.map, j.id)
+    dropped = dropped + 1
+  end
+  local stopping = {}
+  if on and #out > cap then
+    table.sort(out, function(a, b) return a.job > b.job end) -- (the newest first)
+    for i = 1, #out - cap do
+      F.stopFor[out[i].id] = true
+      stopping[#stopping + 1] = label(F, out[i].id)
+    end
+  end
+  if dropped > 0 or #stopping > 0 then
+    F.note = ("AUTO %s: %s%s"):format(kind, #stopping > 0 and (table.concat(stopping, ", ") .. " stop at their next stop home") or "",
+      dropped > 0 and ((#stopping > 0 and "; " or "") .. dropped .. " waiting job dropped") or "")
+  end
+end
+
 local function autoScout(F)
   local st = F.scoutAuto
   if not (st and st.on) then return end
@@ -2329,6 +2365,8 @@ local DISMANTLE_TIMEOUT = 3600 -- seconds before giving up on a turtle to take a
 function M.tick(F)
   freshStorage(F)
   local S = F.deps.storage
+  keepShare(F, "scout", F.scoutAuto and F.scoutAuto.on)
+  keepShare(F, "mine", F.mineAuto and F.mineAuto.on)
   autoScout(F)
   autoMine(F)
   if F.dismantle and now(F) - (F.dismantle.since or 0) > DISMANTLE_TIMEOUT then

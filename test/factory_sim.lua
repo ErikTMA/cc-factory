@@ -3005,7 +3005,10 @@ do
     check(n.mine == 5 and n.scout == 0, ("AUTO MINE at 50%% of 10 free: 5 sent: %d"):format(n.mine))
     F.scoutAuto = { on = true }
     n = run()
-    check(n.mine == 5 and n.scout == 3, ("+ AUTO SCOUT: 3 each (2.5 up); mine keeps its 5 until they're back: %d mine, %d scout"):format(n.mine, n.scout))
+    local stopping = 0
+    for _ in pairs(F.stopFor) do stopping = stopping + 1 end
+    check(n.mine == 5 and n.scout == 3 and stopping == 2,
+      ("+ AUTO SCOUT: 3 each (2.5 up); mine is 2 over: its 2 newest stop at their next stop home: %d mine, %d scout, %d stopping"):format(n.mine, n.scout, stopping))
     -- the miners come home: mine is over its share now, so it sends none
     for _, t in pairs(F.turtles) do if t.job and t.job.auto == "mine" then t.state, t.job = "idle", nil end end
     n = run()
@@ -3014,6 +3017,35 @@ do
     for _, t in pairs(F.turtles) do if t.job and t.job.auto then t.state, t.job = "idle", nil end end
     n = run()
     check(n.mine == 0 and n.scout == 0, "0%: the autos send nobody")
+    -- (live) lowered while AUTO MINE is on: the waiting auto job is dropped,
+    -- the newest miners out are told to stop at their next stop home
+    F.stopFor, F.scoutAuto, F.autoShare = {}, nil, 100
+    n = run()
+    check(n.mine == 10, "100%, AUTO MINE alone: all 10 out: " .. n.mine)
+    F.queue[#F.queue + 1] = { id = 9990, auto = "mine", y = 13, lanes = 4, length = 64, sector = 0, along = 0, area = 0 }
+    F.autoShare = 50
+    factory.tick(F)
+    local stops, waitingAuto, newest = 0, 0, true
+    for id in pairs(F.stopFor) do stops = stops + 1 end
+    for _, j in ipairs(F.queue) do if j.auto == "mine" then waitingAuto = waitingAuto + 1 end end
+    local maxKept, minStopped = 0, math.huge
+    for id, t in pairs(F.turtles) do
+      if t.job and t.job.auto == "mine" then
+        if F.stopFor[id] then minStopped = math.min(minStopped, t.job.id or 0) else maxKept = math.max(maxKept, t.job.id or 0) end
+      end
+    end
+    check(stops == 5 and waitingAuto == 0 and minStopped > maxKept,
+      ("lowered to 50%%: the waiting job dropped, the 5 newest told to stop (%d stopping, %d waiting)"):format(stops, waitingAuto))
+    -- AUTO MINE off: its waiting job goes; the ones out finish theirs
+    F.stopFor = {}
+    F.queue[#F.queue + 1] = { id = 9991, auto = "mine", y = 13, lanes = 4, length = 64, sector = 0, along = 0, area = 0 }
+    F.mineAuto.on = false
+    factory.tick(F)
+    local left = 0
+    for _, j in ipairs(F.queue) do if j.auto == "mine" then left = left + 1 end end
+    check(left == 0 and next(F.stopFor) == nil, "AUTO MINE off: the waiting job dropped, nobody stopped")
+    F.mineAuto.on = true
+    for _, t in pairs(F.turtles) do t.state, t.job = "idle", nil end
     -- the share buttons on the ORES tab
     F.autoShare = 50
     UI.buttons = {}
