@@ -202,7 +202,7 @@ local function drawOres(UI, out, w, row, h)
   put(out, 1, row, ("ORE MAP  %d ore kinds, %d blocks known, %d scans"):format(#list, F.map.n, scans), colors.yellow)
   row = row + 1
   -- SCOUT: a miner maps a level without mining (factory.scout)
-  local sy = F.sel.scoutY or -24
+  local sy = factory.scoutYOf(F)
   put(out, 1, row, ("Scout Y %4d"):format(sy))
   button(UI, out, 14, row, 5, "-16", false, function() factory.scoutY(F, -16) end)
   button(UI, out, 20, row, 5, "+16", false, function() factory.scoutY(F, 16) end)
@@ -840,8 +840,10 @@ local function chatter()
       logChat(ev, a, "chatBox=" .. tostring(chatBox ~= nil), "detector=" .. tostring(detector ~= nil))
       if chatBox and not had then F.note = "Chat Box connected: $help in chat" end
     elseif ev == "chat" and chatBox and type(message) == "string" and message:sub(1, 1) == "$" then
-      local pos = (message:match("^%$build") or message:match("^%$home")) and playerPos(user) or nil
-      local ok, answer = decide(factory.chatCommand, F, user, message, pos, saidHere(user))
+      local here = saidHere(user)
+      -- (where the player is: for $build / $home, and said here, the base's dimension)
+      local pos = (here or message:match("^%$build") or message:match("^%$home")) and playerPos(user) or nil
+      local ok, answer = decide(factory.chatCommand, F, user, message, pos, here)
       -- (ok with no answer: not this base's command: silent)
       if not ok then say(user, "Error: " .. tostring(answer)) elseif answer then say(user, answer) end
       persist()

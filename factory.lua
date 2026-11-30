@@ -25,7 +25,7 @@ M.QTY = { 8, 16, 32, 64, 128, 256, 0 } -- job sizes on the monitor; 0 = no limit
 local PERSIST = { "turtles", "queue", "nextJobId", "nextSector", "totals", "counted", "toolWants",
                   "orders", "nextOrderId", "homes", "nextHomeId", "buildSpot", "gpsWanted", "anchor", "ruleJobs", "lastFail", "failStreak",
                   "hammer", "tinyFuel", "craft", "nextCraftId", "crafted",
-                  "saplings", "boneMeal", "dismantle", "scoutAuto", "scouted", "mineAuto", "minedLanes", "inspected", "floorY", "autoShare" }
+                  "saplings", "boneMeal", "dismantle", "scoutAuto", "scouted", "mineAuto", "minedLanes", "inspected", "floorY", "autoShare", "dim" }
 
 local CRAFT_PAUSE = 60      -- seconds without craft jobs after one failed
 
@@ -209,6 +209,9 @@ function M.chatCommand(F, user, text, pos, here)
   local cmd, arg = tostring(text):match("^%$(%a+)%s*(%S*)")
   if not cmd then return nil end
   if here == false then return nil end
+  -- said at this base (its own detector has the player near): the player's
+  -- dimension is the base's (the scout levels start at its floor)
+  if here and pos and type(pos.dim) == "string" then F.dim = pos.dim end
   cmd = cmd:lower()
   if cmd == "help" then
     return "$build (stand on the build spot), $home [miner|forester] (head where the turtle goes, look the way it should face), $homes, $removehome <id>, $finds [spawner|loot|geode|portal|structure]"
@@ -362,8 +365,16 @@ end
 -- reaches 8), so it covers SCOUT_LENGTH x 4*16 blocks, each scanned once.
 -- Levels step by 16 for the same reason.
 M.SCOUT_LANES, M.SCOUT_LENGTH = 4, 64
+-- SCOUT's level: one of this base's levels to start with (scoutLevels),
+-- -16/+16 from there, never outside them.
+function M.scoutYOf(F)
+  local lv = M.scoutLevels(F)
+  local y = F.sel.scoutY or -24
+  return math.max(lv[1], math.min(lv[#lv], y))
+end
 function M.scoutY(F, d)
-  F.sel.scoutY = math.max(-56, math.min(48, (F.sel.scoutY or -24) + d))
+  local lv = M.scoutLevels(F)
+  F.sel.scoutY = math.max(lv[1], math.min(lv[#lv], M.scoutYOf(F) + d))
 end
 -- Every level, every area: SCOUT ALL Y and AUTO SCOUT. Levels every 16
 -- (a scan reaches 8 up and down: Y -59 .. 53 without gaps, above bedrock).
@@ -372,17 +383,24 @@ end
 -- What was scouted: F.scouted["<y>|<along>"] = { [lane] = true }, from what
 -- each scout job reports done (lanes finished); a job cut short leaves its
 -- other lanes for the next one. F.scoutAuto = { on }.
--- The levels: from the world's floor up, every 16. The floor is asked of
--- the world: the highest bedrock top a miner found on its way down
--- (F.floorY, world Y; oreminer settleLevel); until one did, the overworld's
--- (-60: levels -51 .. 45). Any dimension: the Nether's (~4) gives 13 .. 109.
-local DEFAULT_FLOOR = -60
+-- The levels: from the world's floor up, every 16, up to MIN_DEPTH below
+-- the base (a miner never works above its home: oreminer minDepth). The
+-- floor is asked of the world: the highest bedrock top a miner found on its
+-- way down (F.floorY, world Y; oreminer settleLevel); until one did, the
+-- bedrock top of the base's dimension (F.dim: the Player Detector's, from a
+-- command said at the base; vanilla's floors), else the overworld's.
+-- Overworld base at 70: -51 .. 45; Nether base at 119: 13 .. 93.
+local DIM_FLOOR = { ["minecraft:overworld"] = -60, ["minecraft:the_nether"] = 4 }
+local DEFAULT_FLOOR, MIN_DEPTH = -60, 16
+function M.baseDim(F) return F and (F.dim or (F.anchor and F.anchor.dim)) end
 function M.scoutLevels(F)
-  local first, out = ((F and F.floorY) or DEFAULT_FLOOR) + 9, {}
-  for i = 0, 6 do out[#out + 1] = first + 16 * i end
+  local floor = (F and F.floorY) or DIM_FLOOR[M.baseDim(F) or ""] or DEFAULT_FLOOR
+  local top = ((F and F.cfg and F.cfg.build and F.cfg.build.y) or 64) - MIN_DEPTH
+  local out = {}
+  for y = floor + 9, top, 16 do out[#out + 1] = y end
+  if #out == 0 then out[1] = floor + 9 end -- (a base right above its floor: the one level there is)
   return out
 end
-M.SCOUT_LEVELS = M.scoutLevels(nil) -- (the overworld's, before any floor is known)
 M.SCOUT_MAX_AREAS = 60
 local function across(F) return math.max(1, math.floor((F.cfg.job.maxLanes or 24) / M.SCOUT_LANES)) end
 local function scoutArea(F, area)
@@ -555,7 +573,7 @@ local function autoMine(F)
 end
 
 function M.scout(F)
-  local y = F.sel.scoutY or -24
+  local y = M.scoutYOf(F)
   local job = M.queueJob(F, { scout = true, y = y, lanes = M.SCOUT_LANES, length = M.SCOUT_LENGTH })
   F.note = ("Queued #%d: %s (%d in queue)"):format(job.id, M.jobText(job), #F.queue)
 end

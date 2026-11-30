@@ -1,14 +1,19 @@
 -- travel: a turtle fresh from the assembler walks to its home slot.
 --
 -- It asks the base for a home slot (an offset from the build spot, and the way
--- to face there), rises CLEARANCE blocks above the build spot, flies across,
--- comes down and turns to face the right way. It never digs (it is inside the
--- base): if something is in the way it waits and tries again. Moves are
--- journaled (tmove), so a restart on the way just continues.
+-- to face there), goes there and turns to face the right way. It never digs
+-- (it is inside the base). With a Geo Scanner (a miner) it asks the world:
+-- it scans around, plans the shortest way through what is open (route.path),
+-- and when a step is blocked (another turtle, a mob) it scans and plans again
+-- from where it is: a base in a cave or under the Nether's roof has no sky to
+-- fly over. Without one, it rises CLEARANCE blocks above the build spot,
+-- flies across and comes down. Moves are journaled (tmove), so a restart on
+-- the way just continues.
 
 local tmove = require("tmove")
 local link = require("link")
 local nav = require("nav")
+local route = require("route")
 
 local T = {}
 
@@ -117,11 +122,56 @@ local function downTo(y)
   return true
 end
 
--- Fly CLEARANCE above the build spot (and above the target), then down into
--- the target. When it is roofed over (a home in a pocket, under a cable...):
+-- With a scanner: what is in the way, from a scan (radius 8 is free): every
+-- block but liquids (a turtle moves through water and lava), into `blocked`
+-- (frame cells). false: no scanner.
+local SCAN = 8
+local function scanInto(blocked)
+  local ok, blocks = pcall(nav.scan, SCAN)
+  if not ok or type(blocks) ~= "table" then return false end
+  for _, b in ipairs(blocks) do
+    if b.name ~= "minecraft:water" and b.name ~= "minecraft:lava" then
+      local x, y, z = math.floor(b.x + 0.5), math.floor(b.y + 0.5), math.floor(b.z + 0.5)
+      if x ~= 0 or y ~= 0 or z ~= 0 then blocked[route.key(st.pos.x + x, st.pos.y + y, st.pos.z + z)] = true end
+    end
+  end
+  return true
+end
+
+-- The way through what is open, planned from scans; a blocked step is
+-- remembered, the world scanned again from there and the rest replanned.
+-- true: there; false: no scanner; error: no way (it says where).
+local REPLANS = 40
+local function goScanned(t)
+  local blocked = {}
+  if not scanInto(blocked) then return false end
+  for _ = 1, REPLANS do
+    if st.pos.x == t.x and st.pos.y == t.y and st.pos.z == t.z then return true end
+    blocked[route.key(t.x, t.y, t.z)] = nil -- (where it goes is open)
+    local moves = route.path(st.pos, t, blocked, SCAN)
+    if not moves then break end
+    for _, m in ipairs(moves) do
+      if m.h then turnTo(m.h) end
+      local d = m.kind == "fwd" and nav.DIRS[st.heading] or { 0, m.kind == "up" and 1 or -1, 0 }
+      local nk = route.key(st.pos.x + d[1], st.pos.y + d[2], st.pos.z + d[3])
+      if not tryStep(m.kind) then
+        blocked[nk] = true
+        scanInto(blocked)
+        break
+      end
+    end
+  end
+  if st.pos.x == t.x and st.pos.y == t.y and st.pos.z == t.z then return true end
+  error(("No open way to %d,%d,%d from %d,%d,%d (scanned: it never digs); clear a way and reboot me")
+    :format(t.x, t.y, t.z, st.pos.x, st.pos.y, st.pos.z), 0)
+end
+
+-- With a scanner, the way that is open (goScanned). Without: fly CLEARANCE
+-- above the build spot (and above the target), then down into the target. When it is roofed over (a home in a pocket, under a cable...):
 -- down a neighbouring column (nearest first, up to 3 away) and walk in
 -- sideways. Never digs.
 local function goTo(t)
+  if goScanned(t) then return end
   local cruise = math.max(CLEARANCE, t.y + 1)
   if st.pos.x ~= t.x or st.pos.z ~= t.z then columnTo(t.x, t.z, cruise) end
   if downTo(t.y) then

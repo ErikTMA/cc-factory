@@ -2336,6 +2336,48 @@ do
   check(W.get(tx, oy - 1, tz) == "computercraft:cable" and W.get(tx - 1, oy - 1, tz) == "minecraft:dirt", "never dug")
 end
 
+print("scenario: a base in a cave (live: the Nether base under its roof): rock 2 above the build")
+print("          spot, no sky to fly over; the new miner scans, plans through the open cells")
+print("          and gets to its home slot (1,1,-2), never digging (it crashed 3 up)")
+do
+  local ox, oy, oz = 700, 10, 700              -- the build spot
+  for x = ox - 9, ox + 9 do for z = oz - 9, oz + 9 do
+    W.set(x, oy - 1, z, "minecraft:netherrack")  -- floor
+    W.set(x, oy + 2, z, "minecraft:netherrack")  -- the cave's roof
+    W.set(x, oy + 3, z, "minecraft:bedrock")
+  end end
+  -- the base's blocks between the build spot and the home: a wall with one gap
+  for z = oz - 4, oz + 4 do if z ~= oz - 3 then W.set(ox + 1, oy, z, "minecraft:barrel") end end
+  W.set(ox + 1, oy + 1, oz, "computercraft:cable") -- (over the wall, in the way up there too)
+  W.set(ox + 2, oy + 1, oz - 2, "minecraft:chest") -- the home's chest, behind it (facing west)
+  local T = newTurtleEntity(96, ox, oy, oz, 0)
+  T.fuel = 500
+  T.right, T.left = "minecraft:diamond_pickaxe", "advancedperipherals:geo_scanner"
+  for _, name in ipairs(manifest.turtle) do T.files[name] = repoFile(name) end
+  T.files["agent.cfg"] = ser({ role = "miner", base = 0, needsHome = true,
+                               slot = { x = 1, y = 1, z = -2, facing = "west" }, homeY = 10 })
+  T.files["fly.lua"] = 'require("travel").toHomeSlot()'
+  local env = turtleEnv(T)
+  local co = coroutine.create(function() env.shell.run("fly") end)
+  scheduler.cos[#scheduler.cos + 1] = { T = T, co = co }
+  local before = {}
+  for x = ox - 9, ox + 9 do for y = oy - 1, oy + 3 do for z = oz - 9, oz + 9 do
+    before[x .. "," .. y .. "," .. z] = W.get(x, y, z)
+  end end end
+  runUntil(function() return coroutine.status(co) == "dead" end, 20000)
+  check(T.x == ox + 1 and T.y == oy + 1 and T.z == oz - 2,
+    ("reached its home slot under the roof (%d,%d,%d): %s"):format(T.x - ox, T.y - oy, T.z - oz, tostring(T.files["crash.log"])))
+  local dug = 0
+  for k, v in pairs(before) do
+    local x, y, z = k:match("^(-?%d+),(-?%d+),(-?%d+)$")
+    x, y, z = tonumber(x), tonumber(y), tonumber(z)
+    local moved = (x == T.x and y == T.y and z == T.z) or (x == ox and y == oy and z == oz) -- (the turtle itself)
+    if W.get(x, y, z) ~= v and not moved then dug = dug + 1 end
+  end
+  check(dug == 0, "never dug: " .. dug .. " blocks changed")
+  check(T.h == 3, "facing west: " .. tostring(T.h))
+end
+
 print("scenario: a surveyor with no fuel and nothing to burn says so and waits")
 do
   W.set(60, 0, 60, "computercraft:computer_advanced")
@@ -2426,12 +2468,27 @@ end
 
 print("scenario: the floor, asked of the world: scout levels from the highest bedrock a miner found")
 do
-  local keep = F.floorY
-  F.floorY = nil
+  local keep, keepY, keepDim, keepAnchor, keepSel = F.floorY, F.cfg.build.y, F.dim, F.anchor, F.sel.scoutY
+  F.floorY, F.dim, F.anchor, F.sel.scoutY = nil, nil, nil, nil
+  F.cfg.build.y = 70
   check(table.concat(factory.scoutLevels(F), " ") == "-51 -35 -19 -3 13 29 45", "no floor known: the overworld's levels")
-  F.floorY = 4 -- (the Nether's)
-  check(table.concat(factory.scoutLevels(F), " ") == "13 29 45 61 77 93 109", "the Nether's floor: 13 .. 109, under its roof")
-  F.floorY = keep
+  -- up to 16 below the base: a base at Y 119 (the live Nether base)
+  F.cfg.build.y = 119
+  F.floorY = 4 -- (the Nether's, measured)
+  check(table.concat(factory.scoutLevels(F), " ") == "13 29 45 61 77 93", "the Nether's floor, up to under the base: 13 .. 93")
+  -- (live) no miner has been down yet: the Nether base showed the overworld's
+  -- -51 .. 45; its dimension is known from a command said at it
+  F.floorY = nil
+  check(factory.scoutLevels(F)[1] == -51, "dimension unknown: still the overworld's guess")
+  factory.chatCommand(F, "alex", "$homes", { x = 0, y = 119, z = 0, dim = "minecraft:the_nether" }, true)
+  check(F.dim == "minecraft:the_nether" and table.concat(factory.scoutLevels(F), " ") == "13 29 45 61 77 93",
+    "said at the base, in the Nether: its floor's levels: " .. table.concat(factory.scoutLevels(F), " "))
+  factory.chatCommand(F, "alex", "$homes", { x = 0, y = 70, z = 0, dim = "minecraft:overworld" }, false)
+  check(F.dim == "minecraft:the_nether", "said at another base: its dimension isn't this one's")
+  check(factory.scoutYOf(F) == 13, "SCOUT starts at one of its levels (13), not the overworld's -24: " .. factory.scoutYOf(F))
+  factory.scoutY(F, -16)
+  check(factory.scoutYOf(F) == 13, "and never goes below them")
+  F.floorY, F.cfg.build.y, F.dim, F.anchor, F.sel.scoutY = keep, keepY, keepDim, keepAnchor, keepSel
 end
 
 print("scenario: INSPECT UNKNOWN: any miner reads spawners and chests with a block reader the job brings")
