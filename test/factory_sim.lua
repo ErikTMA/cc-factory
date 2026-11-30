@@ -1798,6 +1798,44 @@ do
   F.map, F.queue, F.cfg.build.y, F.oreSummaryCache = keepMap, keepQueue, keepY, nil
 end
 
+print("scenario: drawing FINDS and QUEUE walks no ore map and reads no storage (live: FINDS took")
+print("          forever: its INSPECT count walked the whole map on every redraw)")
+do
+  local oremap = baseEnv.require("oremap")
+  local keepMap, keepQueue, keepIns = F.map, F.queue, F.inspected
+  F.map, F.queue, F.findsCache, F.inspected = oremap.new(), {}, nil, {}
+  local blocks = {}
+  for i = 1, 400 do blocks[#blocks + 1] = { x = i, y = -20, z = i % 7, name = "minecraft:stone_bricks" } end
+  for i = 1, 6 do blocks[#blocks + 1] = { x = i * 3, y = -30, z = 2, name = "minecraft:spawner" } end
+  oremap.scan(F.map, { x = 200, y = -25, z = 3 }, 220, blocks)
+  F.anchor = F.anchor or { wx = 0, wy = 70, wz = 0 }
+  F.queue[1] = { inspect = { { x = 3, y = -30, z = 2, name = "minecraft:spawner" } }, tools = { "advancedperipherals:block_reader" },
+                 lanes = 0, length = 0, id = 950 }
+  local UIlib = assert(load(baseFiles["base.lua"], "base", "t", baseEnv))("--lib")
+  local UI = { F = F, buttons = {}, stock = {}, tab = "FINDS" }
+  local screen = {}
+  local mon = { getSize = function() return 57, 30 end, clear = function() end,
+                setCursorPos = function(_, y) screen.y = y end, setTextColor = function() end,
+                setBackgroundColor = function() end,
+                write = function(t) screen[screen.y] = (screen[screen.y] or "") .. t end }
+  UIlib.draw(UI, mon) -- (the first draw works FINDS out once; the map hasn't changed after)
+  local walks, lists = 0, 0
+  local cells = F.map.cells
+  setmetatable(cells, { __pairs = function(t) walks = walks + 1; return next, t, nil end })
+  local realList = F.deps.storage.list
+  F.deps.storage.list = function(...) lists = lists + 1; return realList(...) end
+  screen = {}
+  UIlib.draw(UI, mon)
+  local text = ""
+  for i = 1, 30 do text = text .. (screen[i] or "") .. "\n" end
+  UI.tab = "QUEUE"; UIlib.draw(UI, mon)
+  check(walks == 0 and lists == 0, ("redraw: no map walk, no storage read (%d walks, %d reads)"):format(walks, lists))
+  check(text:find("INSPECT UNKNOWN %(5, 1 in a job%)"), "the count still right: 6 unread, 1 of them in a job")
+  F.deps.storage.list = realList
+  setmetatable(cells, nil)
+  F.map, F.queue, F.inspected, F.findsCache = keepMap, keepQueue, keepIns, nil
+end
+
 print("scenario: QUEUE tab: every waiting job with why it waits, an X to cancel each (its held ores")
 print("          freed), CANCEL ALL; the jobs out with their turtle (live: no way to see the queue)")
 do

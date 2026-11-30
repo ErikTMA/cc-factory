@@ -303,7 +303,9 @@ local function drawFinds(UI, out, w, row, h)
   -- INSPECT UNKNOWN: a miner with a block reader reads the spawners and chests
   local unknown = 0
   for _, f in ipairs(list) do unknown = unknown + (f.unknown or 0) end
-  local new = #factory.inspectTargets(F)
+  -- (the unread ones not in a job: counts off the cached FINDS list and the
+  -- job lists; drawing never walks the map or reads storage)
+  local new = math.max(0, unknown - factory.inspectingCount(F))
   local il = new < unknown and ("INSPECT UNKNOWN (%d, %d in a job)"):format(new, unknown - new)
              or ("INSPECT UNKNOWN (%d)"):format(unknown)
   button(UI, out, 1, row, #il + 2, il, false, function() factory.inspectUnknown(F) end)
@@ -315,7 +317,7 @@ local function drawFinds(UI, out, w, row, h)
   button(UI, out, cx, row, #cl + 2, cl, false, function() factory.collectSpawners(F) end)
   row = row + 1
   -- a queued inspect / collect job: why it hasn't gone out
-  local wj, why = factory.inspectWaiting(F)
+  local wj, why = factory.inspectWaiting(F, UI.stock or {})
   if wj then
     put(out, 1, row, ("#%d %s waits: %s"):format(wj.id, factory.jobText(wj), why):sub(1, w), colors.orange)
     row = row + 1
@@ -368,7 +370,7 @@ local function drawQueue(UI, out, w, row, h)
   local first, last = pager(UI, out, "queuePage", #F.queue, row, h, #out_ + 2)
   for i = first, last do
     local j = F.queue[i]
-    local text = ("#%d %s%s  %s"):format(j.id, factory.jobText(j), j.auto and " (AUTO)" or "", factory.jobWaiting(F, j))
+    local text = ("#%d %s%s  %s"):format(j.id, factory.jobText(j), j.auto and " (AUTO)" or "", factory.jobWaiting(F, j, UI.stock or {}))
     put(out, 1, row, text:sub(1, w - 4), colors.white)
     local id = j.id
     button(UI, out, w - 2, row, 3, "X", false, function() factory.cancelJob(F, id) end)

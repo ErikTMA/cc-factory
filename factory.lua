@@ -1851,7 +1851,17 @@ local function inspecting(F)
   return set
 end
 
+-- How many blocks queued or running inspect/collect jobs hold: a count off
+-- the job lists (the screen's; never a walk over the map: live, FINDS took
+-- forever with one on every redraw).
+function M.inspectingCount(F)
+  local n = 0
+  for _ in pairs(inspecting(F)) do n = n + 1 end
+  return n
+end
+
 -- the blocks worth reading not read (or being read) yet, nearest the base first
+-- (walks the whole map: for INSPECT UNKNOWN's press, not for drawing)
 function M.inspectTargets(F)
   local done, busy, out = F.inspected or {}, inspecting(F), {}
   oremap.each(F.map, function(x, y, z, name)
@@ -1885,9 +1895,12 @@ end
 -- block reader anywhere, every miner on AUTO MINE). nil: none queued.
 -- Why a waiting job hasn't gone out: what it needs that isn't there (an
 -- inspect job's block reader), else no free miner, else its place in line.
-function M.jobWaiting(F, j)
+-- `stock`: storage as last read (the screen passes it: drawing reads no
+-- peripheral); nil: storage asked now.
+function M.jobWaiting(F, j, stock)
   if j.inspect and not j.collect then
-    local haveReader = readerInStorage(F)
+    local haveReader
+    if stock then haveReader = (stock[C.READER_ITEM] or 0) > 0 else haveReader = readerInStorage(F) end
     for id in pairs(F.turtles) do if M.hasAccessory(F, id, "READER") then haveReader = true end end
     if not haveReader then
       return (F.toolWants or {})[C.READER_ITEM] and "no block reader yet: the base crafts one (FACTORY: raw needed)"
@@ -1903,9 +1916,9 @@ function M.jobWaiting(F, j)
   for i, q in ipairs(F.queue) do if q == j then pos = i end end
   return pos <= 1 and "next free miner takes it" or ("#%d in line"):format(pos)
 end
-function M.inspectWaiting(F)
+function M.inspectWaiting(F, stock)
   for _, j in ipairs(F.queue) do
-    if j.inspect then return j, M.jobWaiting(F, j) end
+    if j.inspect then return j, M.jobWaiting(F, j, stock) end
   end
 end
 
