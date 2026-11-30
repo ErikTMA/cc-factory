@@ -1779,6 +1779,22 @@ do
   UIlib.touch(UI, prevB.x1, prevB.y) -- (the same spot again: a double tap)
   UIlib.draw(UI, mon)
   check(#F.queue == before, ("'<' twice: nothing queued (%d job%s)"):format(#F.queue - before, #F.queue - before == 1 and "" or "s"))
+  -- one click held a little long: Minecraft repeats the use every 4 ticks,
+  -- so the monitor gets two touches 200 ms apart: only the first counts
+  UIlib.touch(UI, nextB.x1, nextB.y, 10000) -- '>': page 2
+  UIlib.draw(UI, mon)
+  local p = UI.orePage
+  local second = UIlib.touch(UI, nextB.x1, nextB.y, 10200)
+  UIlib.draw(UI, mon)
+  check(p == 2 and second == nil and UI.orePage == 2, "a held click's repeat (200 ms, same spot) is ignored")
+  local mineB = find("mine ore01") or find("mine ore02")
+  local q0 = #F.queue
+  UI.orePage = 1; UIlib.draw(UI, mon); mineB = find("mine ore01")
+  UIlib.touch(UI, mineB.x1, mineB.y, 20000)
+  UIlib.touch(UI, mineB.x1, mineB.y, 20200)
+  check(#F.queue == q0 + 1, "one held click on an ore row: one job, not two (" .. (#F.queue - q0) .. ")")
+  UIlib.draw(UI, mon)
+  check(UIlib.touch(UI, nextB.x1, nextB.y, 21000) == ">", "a real second click (later) works")
   F.map, F.queue, F.cfg.build.y, F.oreSummaryCache = keepMap, keepQueue, keepY, nil
 end
 

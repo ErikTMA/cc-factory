@@ -536,7 +536,19 @@ function M.draw(UI, out)
   put(out, 1, h, UI.F.note:sub(1, w), colors.orange)
 end
 
-function M.touch(UI, x, y)
+-- One click, one action. Holding the use key, Minecraft repeats the
+-- right-click every 4 ticks (0.2 s), and each one on a monitor is a
+-- monitor_touch: a click held a little long comes twice (live: one click on
+-- "<" turned the page, the second touch mined the ORES row now under it).
+-- A touch on the same spot within REPEAT_MS of the last is that repeat:
+-- ignored. `t`: ms (os.epoch); none (the harness): never ignored.
+local REPEAT_MS = 400
+function M.touch(UI, x, y, t)
+  if t then
+    local last = UI.lastTouch
+    UI.lastTouch = { x = x, y = y, t = t }
+    if last and last.x == x and last.y == y and t - last.t < REPEAT_MS then return nil end
+  end
   for _, b in ipairs(UI.buttons) do
     if y == b.y and x >= b.x1 and x <= b.x2 then b.action(); return b.label end
   end
@@ -919,7 +931,7 @@ local function screen()
   while true do
     local ev = { os.pullEvent() }
     if ev[1] == "monitor_touch" or ev[1] == "mouse_click" then
-      M.touch(UI, ev[3], ev[4])
+      M.touch(UI, ev[3], ev[4], os.epoch("utc"))
       persist()
     elseif ev[1] == "timer" and ev[2] == timer then
       timer = os.startTimer(1)
