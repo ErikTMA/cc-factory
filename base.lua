@@ -828,7 +828,8 @@ local function chatter()
       logChat(ev, a, "chatBox=" .. tostring(chatBox ~= nil), "detector=" .. tostring(detector ~= nil))
       if chatBox and not had then F.note = "Chat Box connected: $help in chat" end
     elseif ev == "chat" and chatBox and type(message) == "string" and message:sub(1, 1) == "$" then
-      local pos = (message:match("^%$build") or message:match("^%$home")) and playerPos(user) or nil
+      -- (every command: where it was said tells whether it is for this base)
+      local pos = playerPos(user)
       local ok, answer = decide(factory.chatCommand, F, user, message, pos)
       say(user, ok and answer or ("Error: " .. tostring(answer)))
       persist()
