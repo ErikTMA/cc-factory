@@ -113,6 +113,11 @@ over rednet. Friends-only server: base-ID pinning, no signing.
   `suspicious_dusted_gravel`. (Chipped's `suspicious_*` trapdoors/pumpkins
   and SecurityCraft's `suspicious_*_mine` are not brushable loot: the mines
   are why miners never dig `suspicious_` anything.)
+- Geo Scanner `scanBlocks` tags (AP 0.8.2a, seen live in a miner's
+  scan.sample): a map with the registry in front of each tag,
+  `["minecraft:block/c:ores/netherite_scrap"] = true`; CC's turtle.inspect
+  maps the plain name. oreminer tagList strips the prefix (before, no scan
+  tag ever matched: ancient debris, named no "_ore", was never an ore).
 - Lootr 1.11.38 (jar + server config): a turtle can't loot a Lootr chest.
   `ILootrWorldlyContainer` gives automation no slots on any face and refuses
   take/place; `unpackLootTable` is a no-op (loot is per player, in Lootr's

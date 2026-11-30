@@ -689,7 +689,8 @@ local function scannerFor(T)
     for x = -r, r do for y = -r, r do for z = -r, r do
       local b = W.get(T.x + x, T.y + y, T.z + z)
       if b then
-        local tags = b:find("_ore$") and { "c:ores" } or {}
+        -- (as the Geo Scanner gives them: tag -> true, the registry in front)
+        local tags = b:find("_ore$") and { ["minecraft:block/c:ores"] = true } or {}
         out[#out + 1] = { name = b, tags = tags, x = x, y = y, z = z }
       end
     end end end

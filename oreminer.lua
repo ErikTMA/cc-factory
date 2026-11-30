@@ -108,10 +108,21 @@ end
 -- ---------------------------------------------------------------- scanner --
 local function scan() return nav.scan(CFG.radius) end
 
--- A block's tags as a list: a scan lists them, inspect() maps tag -> true.
+-- A block's tags as a list of plain tag names ("c:ores/netherite_scrap").
+-- The Geo Scanner (AP 0.8.2a, seen live in scan.sample) maps each tag with
+-- its registry in front: ["minecraft:block/c:ores/netherite_scrap"] = true;
+-- inspect() maps the plain name. Every tag check comes through here (live:
+-- no scan tag ever matched "c:ores": ancient debris, named no "_ore", was
+-- never an ore).
 local function tagList(b)
   local out = {}
-  for k, v in pairs(b.tags or {}) do out[#out + 1] = type(k) == "string" and k or v end
+  for k, v in pairs(b.tags or {}) do
+    local t = type(k) == "string" and k or v
+    if type(t) == "string" then
+      t = t:match("^[%w_.%-]+:[%w_.%-]+/([%w_.%-]+:.+)$") or t
+      out[#out + 1] = t
+    end
+  end
   return out
 end
 

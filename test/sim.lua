@@ -135,7 +135,14 @@ local function newTurtle(W, startHeading, fuel, start)
   function api.detect() return W.get(front()) ~= nil end
   function api.detectUp() return W.get(T.x, T.y + 1, T.z) ~= nil end
   function api.detectDown() return W.get(T.x, T.y - 1, T.z) ~= nil end
-  local function insp(b) if b then return true, { name = b } end return false, "No block to inspect" end
+  -- (as CC's turtle.inspect: the block's tags too, tag -> true, plain names)
+  local function insp(b)
+    if not b then return false, "No block to inspect" end
+    local tags = {}
+    local plain = (W.tagsOf and W.tagsOf[b]) or (oreName(b) and { "c:ores", "c:ores/" .. b:match(":(.-)_ore") }) or {}
+    for _, t in ipairs(plain) do tags[t] = true end
+    return true, { name = b, tags = tags }
+  end
   function api.inspect() return insp(W.get(front())) end
   function api.inspectUp() return insp(W.get(T.x, T.y + 1, T.z)) end
   function api.inspectDown() return insp(W.get(T.x, T.y - 1, T.z)) end
@@ -223,8 +230,10 @@ local function newTurtle(W, startHeading, fuel, start)
     for x = -r, r do for y = -r, r do for z = -r, r do
       local b = W.get(T.x + x, T.y + y, T.z + z)
       if b then
+        -- (as the Geo Scanner gives them: tag -> true, the registry in front)
         local tags = {}
-        if oreName(b) then tags = { "c:ores", "c:ores/" .. b:match(":(.-)_ore") } end
+        local plain = (W.tagsOf and W.tagsOf[b]) or (oreName(b) and { "c:ores", "c:ores/" .. b:match(":(.-)_ore") }) or {}
+        for _, t in ipairs(plain) do tags["minecraft:block/" .. t] = true end
         out[#out + 1] = { name = b, tags = (not W.untagged) and tags or nil, x = x, y = y, z = z }
       end
     end end end
@@ -1008,6 +1017,24 @@ do
   check(carried == 0 and stock["mekanism:cardboard_box"] == 5,
     "both boxes back home (one holding the spawner) and into storage: " .. tostring(stock["mekanism:cardboard_box"]))
   check(f.T.x == 0 and f.T.y == 0 and f.T.z == 0, "back home")
+end
+
+print("scenario: ancient debris (named no '_ore'; tagged c:ores/netherite_scrap, the scanner's way:")
+print("          'minecraft:block/c:ores/...'): an ore, of kind netherite_scrap, mined by an all-ores job")
+do
+  local W = newWorld(24, 0, { span = 40, ymin = -30, ymax = 6, noOre = true })
+  W.tagsOf = { ["minecraft:ancient_debris"] = { "c:ores", "c:ores/netherite_scrap", "minecraft:needs_diamond_tool" } }
+  W.set(3, -12, -6, "minecraft:ancient_debris")
+  W.set(5, -12, -9, "minecraft:ancient_debris")
+  local B, fleet = runFleet(W, { { x = 0, z = 0, h = 0 } }, function(Base, B)
+    B.cfg.job = { lanes = 1, length = 16 }
+    Base.selectOre(B, "iron"); Base.toggleOnly(B); B.sel.y = -12; B.sel.qty = 7 -- all ores
+    Base.start(B)
+  end)
+  local f = fleet[1]
+  check(not f.err, "ran without error: " .. tostring(f.err))
+  check(W.get(3, -12, -6) == nil and W.get(5, -12, -9) == nil, "both dug as ores")
+  check((B.totals.netherite_scrap or 0) == 2, "counted as netherite_scrap: " .. tostring(B.totals.netherite_scrap))
 end
 
 print("scenario: a job above its home (coal's old Y 96 from a base at 77): it mines below home")
