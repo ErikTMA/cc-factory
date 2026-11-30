@@ -154,11 +154,22 @@ end
 -- -------------------------------------------------------------------- GPS --
 -- Four GPS host turtles at C.GPS_POINTS above the build spot, hosting in the
 -- home frame. Asked for once (monitor), then kept like any fleet target.
+-- Under a roof (the Nether's bedrock from Y 123: M.roofOf) all four go down
+-- together, as far as needed, keeping their heights apart (live: a Nether
+-- base at Y 119 put them at 139 and 145, in and above the roof). A point
+-- that is solid rock (a cave) is the host's business: it hosts as close as
+-- it gets, at where it is (travel.lua).
 function M.wantGps(F)
   F.gpsWanted = true
   local b = F.buildSpot or { x = 0, y = 0, z = 0 }
+  local shift, roof = 0, M.roofOf(F)
+  if roof then
+    local top = -math.huge
+    for _, p in ipairs(C.GPS_POINTS) do top = math.max(top, p.y) end
+    shift = math.min(0, (roof - 1) - (F.cfg.build.y + top)) -- (world Y of the highest, under the roof)
+  end
   for _, p in ipairs(C.GPS_POINTS) do
-    homes.add(F, { x = b.x + p.x, y = b.y + p.y, z = b.z + p.z, facing = "north", role = "gps", source = "gps-point" })
+    homes.add(F, { x = b.x + p.x, y = b.y + p.y + shift, z = b.z + p.z, facing = "north", role = "gps", source = "gps-point" })
   end
   F.cfg.fleet.gps = #C.GPS_POINTS
   F.note = "GPS: 4 host turtles ordered (iron turtle + compass + wireless modem each)"
@@ -395,6 +406,10 @@ end
 -- command said at the base; vanilla's floors), else the overworld's.
 -- Overworld base at 70: -51 .. 45; Nether base at 119: 13 .. 93.
 local DIM_FLOOR = { ["minecraft:overworld"] = -60, ["minecraft:the_nether"] = 4 }
+-- The world Y where a dimension's roof starts (vanilla's Nether: bedrock
+-- 123..127; PLAN.md's dimension list), nil: open sky.
+local DIM_ROOF = { ["minecraft:the_nether"] = 123 }
+function M.roofOf(F) return DIM_ROOF[M.baseDim(F) or ""] end
 local DEFAULT_FLOOR, MIN_DEPTH = -60, 16
 function M.baseDim(F) return F and (F.dim or (F.anchor and F.anchor.dim)) end
 function M.scoutLevels(F)

@@ -138,16 +138,22 @@ local function scanInto(blocked)
   return true
 end
 
--- The way through what is open, planned from scans; a blocked step is
--- remembered, the world scanned again from there and the rest replanned.
--- true: there; false: no scanner; error: no way (it says where).
-local REPLANS = 40
-local function goScanned(t)
+-- The way through what is open: planned (route.path) through cells not
+-- known to be blocked; a blocked step is remembered and the rest replanned
+-- from there. With a scanner what is in the way is known up front (and
+-- scanned again after a blocked step); without one (a GPS host: compass and
+-- modem) it is learnt step by step, so it gets more tries. Never digs.
+-- true: there. false: no way found, or the target itself is solid (it stands
+-- as close as it got).
+local REPLANS_SCANNED, REPLANS_BLIND = 40, 80
+local function goPlanned(t)
   local blocked = {}
-  if not scanInto(blocked) then return false end
-  for _ = 1, REPLANS do
+  local scanned = scanInto(blocked)
+  local tk = route.key(t.x, t.y, t.z)
+  local solidTarget = false
+  for _ = 1, scanned and REPLANS_SCANNED or REPLANS_BLIND do
     if st.pos.x == t.x and st.pos.y == t.y and st.pos.z == t.z then return true end
-    blocked[route.key(t.x, t.y, t.z)] = nil -- (where it goes is open)
+    if not solidTarget then blocked[tk] = nil end -- (where it goes is open, unless found otherwise)
     local moves = route.path(st.pos, t, blocked, SCAN)
     if not moves then break end
     for _, m in ipairs(moves) do
@@ -156,27 +162,27 @@ local function goScanned(t)
       local nk = route.key(st.pos.x + d[1], st.pos.y + d[2], st.pos.z + d[3])
       if not tryStep(m.kind) then
         blocked[nk] = true
-        scanInto(blocked)
+        if nk == tk then solidTarget = true end
+        if scanned then scanInto(blocked) end
         break
       end
     end
+    if solidTarget then break end
   end
-  if st.pos.x == t.x and st.pos.y == t.y and st.pos.z == t.z then return true end
-  error(("No open way to %d,%d,%d from %d,%d,%d (scanned: it never digs); clear a way and reboot me")
-    :format(t.x, t.y, t.z, st.pos.x, st.pos.y, st.pos.z), 0)
+  return st.pos.x == t.x and st.pos.y == t.y and st.pos.z == t.z
 end
 
--- With a scanner, the way that is open (goScanned). Without: fly CLEARANCE
--- above the build spot (and above the target), then down into the target. When it is roofed over (a home in a pocket, under a cable...):
--- down a neighbouring column (nearest first, up to 3 away) and walk in
--- sideways. Never digs.
-local function goTo(t)
-  if goScanned(t) then return end
+-- Planned (goPlanned); failing that, fly CLEARANCE above the build spot (and
+-- above the target), then down into the target (the old way, a last try).
+-- `closest`: no last try; it stays as close as it got (false).
+local function goTo(t, closest)
+  if goPlanned(t) then return true end
+  if closest then return false end
   local cruise = math.max(CLEARANCE, t.y + 1)
   if st.pos.x ~= t.x or st.pos.z ~= t.z then columnTo(t.x, t.z, cruise) end
   if downTo(t.y) then
     while st.pos.y < t.y do step("up") end
-    return
+    return true
   end
   local around = {}
   for dx = -3, 3 do for dz = -3, 3 do
@@ -189,7 +195,7 @@ local function goTo(t)
   end)
   for _, d in ipairs(around) do
     columnTo(t.x + d[1], t.z + d[2], cruise)
-    if downTo(t.y) and (walkFlat(t.x, t.z, true) or walkFlat(t.x, t.z, false)) then return end
+    if downTo(t.y) and (walkFlat(t.x, t.z, true) or walkFlat(t.x, t.z, false)) then return true end
   end
   error(("No way into my home slot %d,%d,%d from above or the side (it is roofed over); clear a way and reboot me")
     :format(t.x, t.y, t.z), 0)
@@ -232,7 +238,14 @@ function T.toHomeSlot()
   -- slot: { x, y, z } from the build spot (older bases sent { east, north })
   local slot = cfg.slot
   local target = { x = slot.x or slot.east or 0, y = slot.y or 0, z = slot.z or -(slot.north or 0) }
-  goTo(target)
+  -- a GPS host whose point is solid (a cave, under a roof): it hosts where
+  -- it got, as close as it could (GPS needs where it IS, not where it was meant)
+  local there = goTo(target, cfg.role == "gps")
+  if not there and cfg.role == "gps" and cfg.host then
+    cfg.host = { x = cfg.host.x + st.pos.x - target.x, y = cfg.host.y + st.pos.y - target.y,
+                 z = cfg.host.z + st.pos.z - target.z }
+    print(("My GPS point is solid: hosting here instead (%d,%d,%d)"):format(cfg.host.x, cfg.host.y, cfg.host.z))
+  end
   turnTo(nav.index(slot.facing or "north"))
 
   cfg.home = { y = (cfg.homeY or 0) + target.y, heading = st.heading }

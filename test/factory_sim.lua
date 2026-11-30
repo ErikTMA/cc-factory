@@ -2643,37 +2643,33 @@ do
   check(W.get(tx, oy - 1, tz) == "computercraft:cable" and W.get(tx - 1, oy - 1, tz) == "minecraft:dirt", "never dug")
 end
 
-print("scenario: a base in a cave (live: the Nether base under its roof): rock 2 above the build")
-print("          spot, no sky to fly over; the new miner scans, plans through the open cells")
-print("          and gets to its home slot (1,1,-2), never digging (it crashed 3 up)")
-do
-  local ox, oy, oz = 700, 10, 700              -- the build spot
+-- a base in a cave (the live Nether base): rock over the build spot, a wall
+-- of barrels with one gap, a cable; home (1,1,-2) facing west, its chest
+-- behind it. `T` fitted with `left`/`right`, `cfg` its install. Returns T and
+-- how many blocks changed (it never digs).
+local function caveTrip(id, ox, oy, oz, left, right, cfg)
   for x = ox - 9, ox + 9 do for z = oz - 9, oz + 9 do
     W.set(x, oy - 1, z, "minecraft:netherrack")  -- floor
     W.set(x, oy + 2, z, "minecraft:netherrack")  -- the cave's roof
     W.set(x, oy + 3, z, "minecraft:bedrock")
   end end
-  -- the base's blocks between the build spot and the home: a wall with one gap
   for z = oz - 4, oz + 4 do if z ~= oz - 3 then W.set(ox + 1, oy, z, "minecraft:barrel") end end
-  W.set(ox + 1, oy + 1, oz, "computercraft:cable") -- (over the wall, in the way up there too)
-  W.set(ox + 2, oy + 1, oz - 2, "minecraft:chest") -- the home's chest, behind it (facing west)
-  local T = newTurtleEntity(96, ox, oy, oz, 0)
+  W.set(ox + 1, oy + 1, oz, "computercraft:cable")
+  W.set(ox + 2, oy + 1, oz - 2, "minecraft:chest")
+  local T = newTurtleEntity(id, ox, oy, oz, 0)
   T.fuel = 500
-  T.right, T.left = "minecraft:diamond_pickaxe", "advancedperipherals:geo_scanner"
+  T.left, T.right = left, right
   for _, name in ipairs(manifest.turtle) do T.files[name] = repoFile(name) end
-  T.files["agent.cfg"] = ser({ role = "miner", base = 0, needsHome = true,
-                               slot = { x = 1, y = 1, z = -2, facing = "west" }, homeY = 10 })
+  T.files["agent.cfg"] = ser(cfg)
   T.files["fly.lua"] = 'require("travel").toHomeSlot()'
-  local env = turtleEnv(T)
-  local co = coroutine.create(function() env.shell.run("fly") end)
-  scheduler.cos[#scheduler.cos + 1] = { T = T, co = co }
   local before = {}
   for x = ox - 9, ox + 9 do for y = oy - 1, oy + 3 do for z = oz - 9, oz + 9 do
     before[x .. "," .. y .. "," .. z] = W.get(x, y, z)
   end end end
-  runUntil(function() return coroutine.status(co) == "dead" end, 20000)
-  check(T.x == ox + 1 and T.y == oy + 1 and T.z == oz - 2,
-    ("reached its home slot under the roof (%d,%d,%d): %s"):format(T.x - ox, T.y - oy, T.z - oz, tostring(T.files["crash.log"])))
+  local env = turtleEnv(T)
+  local co = coroutine.create(function() env.shell.run("fly") end)
+  scheduler.cos[#scheduler.cos + 1] = { T = T, co = co }
+  runUntil(function() return coroutine.status(co) == "dead" end, 40000)
   local dug = 0
   for k, v in pairs(before) do
     local x, y, z = k:match("^(-?%d+),(-?%d+),(-?%d+)$")
@@ -2681,8 +2677,71 @@ do
     local moved = (x == T.x and y == T.y and z == T.z) or (x == ox and y == oy and z == oz) -- (the turtle itself)
     if W.get(x, y, z) ~= v and not moved then dug = dug + 1 end
   end
+  return T, dug
+end
+
+print("scenario: a base in a cave (live: the Nether base under its roof): rock 2 above the build")
+print("          spot, no sky to fly over; the new miner scans, plans through the open cells")
+print("          and gets to its home slot (1,1,-2), never digging (it crashed 3 up)")
+do
+  local ox, oy, oz = 700, 10, 700
+  local T, dug = caveTrip(96, ox, oy, oz, "advancedperipherals:geo_scanner", "minecraft:diamond_pickaxe",
+    { role = "miner", base = 0, needsHome = true, slot = { x = 1, y = 1, z = -2, facing = "west" }, homeY = 10 })
+  check(T.x == ox + 1 and T.y == oy + 1 and T.z == oz - 2,
+    ("reached its home slot under the roof (%d,%d,%d): %s"):format(T.x - ox, T.y - oy, T.z - oz, tostring(T.files["crash.log"])))
   check(dug == 0, "never dug: " .. dug .. " blocks changed")
   check(T.h == 3, "facing west: " .. tostring(T.h))
+end
+
+print("scenario: the same cave, a turtle with no scanner (a GPS host: compass, modem): it learns")
+print("          the walls by bumping into them, plans again, and gets there; never digs")
+do
+  local ox, oy, oz = 760, 10, 760
+  local T, dug = caveTrip(97, ox, oy, oz, "minecraft:compass", "computercraft:wireless_modem_normal",
+    { role = "miner", base = 0, needsHome = true, slot = { x = 1, y = 1, z = -2, facing = "west" }, homeY = 10 })
+  check(T.x == ox + 1 and T.y == oy + 1 and T.z == oz - 2,
+    ("no scanner: reached it too (%d,%d,%d): %s"):format(T.x - ox, T.y - oy, T.z - oz, tostring(T.files["crash.log"])))
+  check(dug == 0, "never dug: " .. dug .. " blocks changed")
+end
+
+print("scenario: a GPS host whose point is solid rock (the cave's wall): it hosts right beside it,")
+print("          at where it IS (GPS must know a host's real position)")
+do
+  local ox, oy, oz = 820, 10, 820
+  -- its point: 4 west, 1 up: in the rock wall at x-4 (the room is 3 wide there)
+  local T = nil
+  W.set(ox - 4, oy + 1, oz, "minecraft:netherrack")
+  for y = oy, oy + 1 do for z = oz - 9, oz + 9 do W.set(ox - 4, y, z, "minecraft:netherrack") end end
+  local dug
+  T, dug = caveTrip(98, ox, oy, oz, "minecraft:compass", "computercraft:wireless_modem_normal",
+    { role = "gps", base = 0, needsHome = true, slot = { x = -4, y = 1, z = 0, facing = "north" }, homeY = 10,
+      host = { x = 96, y = 21, z = 100 } }) -- (its point in the home frame: build spot 100,20,100)
+  local cfg = load("return " .. T.files["agent.cfg"])()
+  local hx, hy, hz = 100 + (T.x - ox), 20 + (T.y - oy), 100 + (T.z - oz)
+  check(not (T.x == ox - 4 and T.y == oy + 1) and cfg.host and cfg.host.x == hx and cfg.host.y == hy and cfg.host.z == hz,
+    ("hosts where it is: %s at %d,%d,%d (frame %d,%d,%d)"):format(textutils.serialize(cfg.host), T.x - ox, T.y - oy, T.z - oz, hx, hy, hz))
+  check(math.abs(T.x - (ox - 4)) + math.abs(T.y - (oy + 1)) + math.abs(T.z - oz) <= 2, "right beside its point")
+  check(dug == 0, "never dug")
+end
+
+print("scenario: GPS for a Nether base at Y 119: the four points go under the bedrock roof (Y 123),")
+print("          together, still at different heights (live: they were at 139 and 145)")
+do
+  local keepHomes, keepDim, keepY, keepWanted, keepFleet = F.homes, F.dim, F.cfg.build.y, F.gpsWanted, F.cfg.fleet.gps
+  F.homes, F.dim, F.cfg.build.y = {}, "minecraft:the_nether", 119
+  factory.wantGps(F)
+  local b = F.buildSpot or { x = 0, y = 0, z = 0 }
+  local ys = {}
+  for _, h in ipairs(F.homes) do if h.role == "gps" then ys[#ys + 1] = 119 + (h.y - b.y) end end
+  table.sort(ys)
+  check(#ys == 4 and ys[4] <= 122 and ys[4] - ys[1] == 6, "under the roof, 6 apart: " .. table.concat(ys, ","))
+  F.homes, F.dim = {}, "minecraft:overworld"
+  F.cfg.build.y = 70
+  factory.wantGps(F)
+  local high = math.huge
+  for _, h in ipairs(F.homes) do if h.role == "gps" then high = math.min(high, h.y - b.y) end end
+  check(high == 20, "the overworld: high above the base as before (+" .. tostring(high) .. ")")
+  F.homes, F.dim, F.cfg.build.y, F.gpsWanted, F.cfg.fleet.gps = keepHomes, keepDim, keepY, keepWanted, keepFleet
 end
 
 print("scenario: a surveyor with no fuel and nothing to burn says so and waits")
