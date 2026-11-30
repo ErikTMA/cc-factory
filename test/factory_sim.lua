@@ -58,6 +58,8 @@ local function newFS(files, mounts)
     return false
   end
   function fs.isDir(p) local t, r = resolve(p); return fs.exists(p) and t[r] == nil end
+  function fs.isReadOnly(p) return norm(p) == "rom" or norm(p):sub(1, 4) == "rom/" end
+  function fs.isDriveRoot(p) p = norm(p); return p == "" or mounts[p] ~= nil end
   function fs.makeDir() end
   function fs.list(p)
     local t, r = resolve(p)
@@ -1597,6 +1599,58 @@ do
   local ok, err = pcall(assert(load(DISK["startup.lua"], "installer", "t", env)))
   check(ok, "installer exited (" .. tostring(err) .. ")")
   check(T.files["agent.cfg"] == nil and T.files["oreminer.lua"] == nil, "nothing installed on it")
+end
+
+print("scenario: a turtle the assembler put on the build spot is a new build, whatever files it")
+print("          carries (live: build #3 was an old hand-installed miner from storage: skipped as")
+print("          'installed', no home slot); wiped and installed fresh. One that came back to be")
+print("          taken apart is left alone")
+do
+  local sx, sy, sz = 1900, 40, 1900
+  W.set(sx, sy - 1, sz, "computercraft:disk_drive")
+  local keepInstall = DISK["install.cfg"]
+  DISK["install.cfg"] = ser({ base = 0, role = "miner", order = 3, version = "boot", slot = { x = 1, y = 1, z = -4, facing = "west" }, homeY = 119 })
+  local function boot(files)
+    local T = newTurtleEntity(140 + math.random(1, 50), sx, sy, sz, 0, files)
+    local env = turtleEnv(T)
+    local own = false
+    env.shell.getRunningProgram = function() return "disk/startup.lua" end
+    local realRun = env.shell.run
+    env.shell.run = function(p, ...) if p == "/startup.lua" then own = true; return end; return realRun(p, ...) end
+    local ok, err = pcall(assert(load(DISK["startup.lua"], "installer", "t", env)))
+    W.turtles[T.id] = nil
+    W.set(sx, sy, sz, nil)
+    return T, own, ok or err == "REBOOT", err
+  end
+  -- the live one: agent.cfg { role = "miner" } from `bootstrap miner`, a home of an old life
+  local T, own, ok, err = boot({ ["agent.cfg"] = ser({ role = "miner" }), ["startup.lua"] = "-- old",
+                                 ["oreminer.home"] = ser({ y = 64, heading = 0 }), ["oreminer.state"] = ser({ done = true }) })
+  local cfg = T.files["agent.cfg"] and load("return " .. T.files["agent.cfg"])() or {}
+  check(ok and not own, "installed, not its own old startup: " .. tostring(err))
+  check(cfg.order == 3 and cfg.needsHome and cfg.slot and cfg.slot.z == -4 and cfg.base == 0,
+    "order 3's: base, home slot, needs its home: " .. tostring(T.files["agent.cfg"]))
+  check(T.files["oreminer.home"] == nil and T.files["oreminer.state"] == nil, "the old life's home and state wiped")
+  check(T.files["link.lua"] ~= nil and T.files["startup.lua"] == DISK["dist/startup.lua"], "fresh turtle files (the disk's)")
+  -- and after its reboot, still on the spot: its own startup (no install loop)
+  local T3, own3 = boot(T.files)
+  check(own3 and T3.files["agent.cfg"] == T.files["agent.cfg"], "rebooted right after: runs its own startup")
+  -- one coming back to be taken apart: its own startup (its items are still in it)
+  local T2, own2 = boot({ ["agent.cfg"] = ser({ role = "miner", dismantling = true, order = 1 }), ["startup.lua"] = "-- mine" })
+  check(own2 and T2.files["startup.lua"] == "-- mine" and T2.files["agent.cfg"]:find("dismantling"),
+    "being taken apart: left alone")
+  DISK["install.cfg"] = keepInstall
+  W.set(sx, sy - 1, sz, nil)
+  -- nothing being built, a build whose turtle never arrived (the live #3):
+  -- the disk gets that build's install again, not a plain miner's
+  local keepOrders = F.orders
+  F.orders = { { id = 1, state = "built", arrived = true, install = { role = "miner", order = 1 } },
+               { id = 3, state = "built", install = { role = "miner", order = 3, slot = { x = 1, y = 1, z = -4 } } },
+               { id = 4, state = "built", install = { role = "miner", order = 4 } } }
+  local d = factory.installData(F)
+  check(d.order == 3 and d.slot and d.slot.z == -4, "no build: the oldest built one that never arrived: order " .. tostring(d.order))
+  F.orders[2].arrived, F.orders[3].arrived = true, true
+  check(factory.installData(F).order == nil, "all arrived: a plain miner's")
+  F.orders = keepOrders
 end
 
 print("scenario: an update with a path in a file name is rejected")

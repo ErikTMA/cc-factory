@@ -763,11 +763,16 @@ function M.missingParts(F, role)
   return missing
 end
 
--- The install data a new turtle should get: the active build's, or a plain
--- miner's (for a turtle someone places on the build spot by hand).
+-- The install data a new turtle should get: the active build's; else the
+-- oldest build whose turtle never arrived (it is on the build spot without
+-- its install: live, a turtle from storage kept its old files and the disk
+-- skipped it); else a plain miner's (a turtle placed there by hand).
 function M.installData(F)
   local o = buildingOrder(F)
   if o and o.install then return copy(o.install) end
+  for _, b in ipairs(F.orders) do
+    if b.state == "built" and not b.arrived and b.install then return copy(b.install) end
+  end
   return { role = "miner" }
 end
 

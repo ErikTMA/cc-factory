@@ -356,6 +356,8 @@ end
 -- itself into the chest next to it and switches off, to be picked up.
 function L.dismantle(assembler)
   local cfg = L.config()
+  cfg.dismantling = true -- (the installer disk under the build spot leaves it be)
+  L.saveConfig(cfg)
   local toSpot = type(cfg.slot) == "table" and assembler ~= nil
   L.talk("dismantling", { toBuildSpot = toSpot }, false)
   if toSpot then require("travel").toBuildSpot() end
@@ -392,8 +394,9 @@ function L.dismantle(assembler)
   end
   handOver()
   turtle.select(1)
-  cfg.role, cfg.slot, cfg.home, cfg.chest = nil, nil, nil, nil
-  L.saveConfig(cfg)
+  -- taken apart: no role, no home, no config (a turtle from storage is
+  -- installed fresh by the disk)
+  fs.delete(CFG_FILE)
   os.setComputerLabel(nil)
   print(toSpot and "Dismantled: the assembler picks me up." or "Dismantled: pick me up.")
   os.shutdown()
